@@ -27,7 +27,7 @@ body {
   align-items: center;
   justify-content: flex-start;
   gap: 12px;
-  padding: 12px 20px;
+  padding: 6px 40px;
 }
 @media (max-width: 480px) {
   .main__container {
@@ -45,10 +45,10 @@ body {
   font-family: inherit;
   background-color: #82527D;
   color: #1F1225;
-  padding: 10px 20px;
-  border-radius: 6px;
+  padding: 16px 34px;
+  border-radius: 8px;
   cursor: pointer;
-  font-size: 18px;
+  font-size: 22px;
   font-weight: 600;
   transition: background-color 0.2s ease;
 }
