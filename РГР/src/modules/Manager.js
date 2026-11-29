@@ -47,7 +47,7 @@ export class Manager {
       try {
         dirHandle = await window.showDirectoryPicker();
       } catch (err) {
-        return; // користувач скасував вибір
+        return;
       }
 
       if (this.status) this.status.textContent = "Читання файлів...";
