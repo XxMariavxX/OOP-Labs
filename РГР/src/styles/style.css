@@ -88,6 +88,11 @@ body {
   --node-h-bg: #6E4468;
   --node-h-bg-hover: #896378;
   --node-h-border: #A5878F;
+  --node-rc-bg: #5E3A6B;
+  --node-rc-bg-hover: #6E4468;
+  --node-rc-border: #C0B2B2;
+  --node-std-bg: #271637;
+  --node-std-border: #A5878F;
   --node-ext-bg: #271637;
   --node-ext-border: #896378;
   --edge-color: rgba(165, 135, 143, 0.38);

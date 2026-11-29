@@ -8,6 +8,13 @@ $node-h-bg: #6E4468;
 $node-h-bg-hover: #896378;
 $node-h-border: #A5878F;
 
+$node-rc-bg: #5E3A6B;
+$node-rc-bg-hover: #6E4468;
+$node-rc-border: #C0B2B2;
+
+$node-std-bg: #271637;
+$node-std-border: #A5878F;
+
 $node-ext-bg: #271637;
 $node-ext-border: #896378;
 
@@ -32,6 +39,13 @@ $edge-label-border: #A5878F;
   --node-h-bg: #{$node-h-bg};
   --node-h-bg-hover: #{$node-h-bg-hover};
   --node-h-border: #{$node-h-border};
+
+  --node-rc-bg: #{$node-rc-bg};
+  --node-rc-bg-hover: #{$node-rc-bg-hover};
+  --node-rc-border: #{$node-rc-border};
+
+  --node-std-bg: #{$node-std-bg};
+  --node-std-border: #{$node-std-border};
 
   --node-ext-bg: #{$node-ext-bg};
   --node-ext-border: #{$node-ext-border};

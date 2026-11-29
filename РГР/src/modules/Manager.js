@@ -47,6 +47,9 @@ export class Manager {
       try {
         dirHandle = await window.showDirectoryPicker();
       } catch (err) {
+        if (err && err.name === "AbortError") return;
+        if (this.status) this.status.textContent = `Помилка вибору папки: ${err && err.message ? err.message : err}`;
+        console.error(err);
         return;
       }
 
@@ -55,9 +58,15 @@ export class Manager {
       this.scanned = 0;
       const files = [];
       try {
+        await new Promise((resolve) => setTimeout(resolve, 0));
         await this.collectHandle(dirHandle, files);
       } catch (err) {
         if (this.status) this.status.textContent = `Помилка: ${err && err.message ? err.message : err}`;
+        return;
+      }
+
+      if (files.length === 0) {
+        if (this.status) this.status.textContent = `У папці "${dirHandle.name}" немає .cpp/.h/.rc файлів`;
         return;
       }
 
@@ -73,7 +82,11 @@ export class Manager {
       if (handle.kind === "directory") {
         await this.collectHandle(handle, files);
       } else if (/\.(cpp|h|rc)$/i.test(handle.name)) {
-        files.push(await handle.getFile());
+        try {
+          files.push(await handle.getFile());
+        } catch (err) {
+          console.warn(err);
+        }
       }
     }
   }

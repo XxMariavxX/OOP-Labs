@@ -4,12 +4,14 @@ export class Viewer {
     this.ctx = this.canvas ? this.canvas.getContext("2d") : null;
     this.nodePositions = new Map();
     this.hoveredNodeId = null;
+    this.pinnedNodeId = null;
     this.pointerPos = { x: 0, y: 0 };
     this.lastNodes = [];
     this.theme = this.loadTheme();
 
     if (this.canvas) {
       this.canvas.addEventListener("mousemove", (e) => this.handleMouseMove(e));
+      this.canvas.addEventListener("click", (e) => this.handleClick(e));
       this.canvas.addEventListener("mouseleave", () => {
         if (this.hoveredNodeId !== null) {
           this.hoveredNodeId = null;
@@ -39,6 +41,13 @@ export class Viewer {
       hBgHover: getVar("--node-h-bg-hover", "#896378"),
       hBorder: getVar("--node-h-border", "#A5878F"),
 
+      rcBg: getVar("--node-rc-bg", "#5E3A6B"),
+      rcBgHover: getVar("--node-rc-bg-hover", "#6E4468"),
+      rcBorder: getVar("--node-rc-border", "#C0B2B2"),
+
+      stdBg: getVar("--node-std-bg", "#271637"),
+      stdBorder: getVar("--node-std-border", "#A5878F"),
+
       extBg: getVar("--node-ext-bg", "#271637"),
       extBorder: getVar("--node-ext-border", "#896378"),
 
@@ -55,6 +64,7 @@ export class Viewer {
   reset() {
     this.nodePositions.clear();
     this.hoveredNodeId = null;
+    this.pinnedNodeId = null;
     this.lastNodes = [];
     if (this.canvas) {
       this.canvas.width = 0;
@@ -93,50 +103,123 @@ export class Viewer {
     }
   }
 
+  handleClick(e) {
+    if (!this.canvas || this.nodePositions.size === 0) return;
+
+    const rect = this.canvas.getBoundingClientRect();
+    const mouseX = e.clientX - rect.left;
+    const mouseY = e.clientY - rect.top;
+
+    let foundId = null;
+    for (const [id, pos] of this.nodePositions.entries()) {
+      if (
+        mouseX >= pos.x &&
+        mouseX <= pos.x + pos.w &&
+        mouseY >= pos.y &&
+        mouseY <= pos.y + pos.h
+      ) {
+        foundId = id;
+        break;
+      }
+    }
+
+    if (foundId === null) {
+      this.pinnedNodeId = null;
+    } else if (this.pinnedNodeId === foundId) {
+      this.pinnedNodeId = null;
+    } else {
+      this.pinnedNodeId = foundId;
+    }
+
+    this.drawScene();
+  }
+
   render(fileNodes) {
     if (!this.canvas || !this.ctx || !fileNodes || fileNodes.length === 0) return;
     this.theme = this.loadTheme();
     this.lastNodes = fileNodes;
     this.hoveredNodeId = null;
+    this.pinnedNodeId = null;
     this.calculateLayout(fileNodes);
     this.drawScene();
-    this.scrollToBottomRow();
+    const wrapper = this.canvas.parentElement;
+    if (wrapper) {
+      wrapper.scrollTop = 0;
+      wrapper.scrollLeft = Math.max(0, (this.canvas.width - wrapper.clientWidth) / 2);
+    }
   }
 
   handleResize() {
     if (!this.canvas || !this.ctx || this.lastNodes.length === 0) return;
     this.hoveredNodeId = null;
+    this.pinnedNodeId = null;
     this.canvas.style.cursor = "default";
     this.calculateLayout(this.lastNodes);
     this.drawScene();
   }
 
-  scrollToBottomRow() {
-    if (!this.canvas || this.nodePositions.size === 0) return;
-    const wrapper = this.canvas.parentElement;
-    if (!wrapper) return;
-
-    const targetScrollTop = Math.max(
-      0,
-      this.canvas.height - wrapper.clientHeight - 40
-    );
-    wrapper.scrollTop = targetScrollTop;
-    wrapper.scrollLeft = Math.max(
-      0,
-      (this.canvas.width - wrapper.clientWidth) / 2
-    );
-  }
-
   getNodeKind(node) {
-    if (node.isExternal) return "ext";
+    if (node.isExternal) {
+      if (node.id === "ext:stdlib-group") return "std";
+      return "ext";
+    }
     if (/\.(h|hpp)$/i.test(node.name)) return "h";
     if (/\.rc$/i.test(node.name)) return "rc";
     return "cpp";
   }
 
   calculateLayout(fileNodes) {
+    const MAX_COLS = 5;
+    const SUB_ROW_GAP = Math.round(24 * 1.3);
+
+    const isSystemNode = (node) => {
+      if (!node || !node.isExternal) return false;
+      if (!/\.(h|hpp)$/i.test(node.name)) return true;
+      const lines = node.displayLines || [];
+      return lines.some((line) => String(line).includes("Стандартна / системна бібліотека"));
+    };
+
+    const sourceNodes = (fileNodes || []).map((n) => ({
+      ...n,
+      includes: [...(n.includes || [])],
+    }));
+
+    const systemNodes = sourceNodes.filter(isSystemNode);
+    const otherNodes = sourceNodes.filter((n) => !isSystemNode(n));
+
+    const idMap = new Map();
+    for (const n of systemNodes) idMap.set(n.id, "ext:stdlib-group");
+
+    const groupedNodes = otherNodes.map((n) => {
+      const copy = { ...n };
+      const newIncludes = [];
+      const seen = new Set();
+      for (const inc of n.includes || []) {
+        const mapped = idMap.get(inc) || inc;
+        if (!seen.has(mapped)) {
+          seen.add(mapped);
+          newIncludes.push(mapped);
+        }
+      }
+      copy.includes = newIncludes;
+      return copy;
+    });
+
+    if (systemNodes.length > 0) {
+      groupedNodes.push({
+        id: "ext:stdlib-group",
+        name: `Стандартні бібліотеки (${systemNodes.length})`,
+        path: "stdlib",
+        rawIncludes: [],
+        displayLines: systemNodes.map((n) => `#include <${n.name}>`),
+        includes: [],
+        level: 0,
+        isExternal: true,
+      });
+    }
+
     const levels = new Map();
-    for (const node of fileNodes) {
+    for (const node of groupedNodes) {
       const lvl = node.level ?? 0;
       if (!levels.has(lvl)) levels.set(lvl, []);
       levels.get(lvl).push(node);
@@ -186,52 +269,46 @@ export class Viewer {
     const scaleY = Math.min(1, Math.max(0.5, viewH / 800));
     const boxScale = Math.min(1, Math.max(0.62, viewW / 1000));
 
-    const boxW = Math.round(228 * boxScale);
-    const headerH = Math.round(28 * Math.max(0.85, boxScale));
-    const lineH = Math.round(16 * Math.max(0.875, boxScale));
+    const boxW = Math.max(228, Math.round(260 * boxScale));
+    const headerH = Math.max(34, Math.round(34 * Math.max(0.85, boxScale)));
+    const lineH = Math.max(16, Math.round(16 * Math.max(0.875, boxScale)));
     const maxVisibleLines = 5;
-    const gapX = Math.round(40 * scaleX);
+    const gapX = Math.max(56, Math.round(72 * scaleX));
     const baseGapY = 100;
     const topPadding = 56;
     const bottomPadding = 130;
 
-    const rowHeights = new Map();
+    const bands = [];
     for (const lvl of sortedLevels) {
-      const nodesInRow = levels.get(lvl);
-      const maxLines = Math.max(
-        1,
-        ...nodesInRow.map((n) =>
-          Math.min((n.displayLines || []).length || 1, maxVisibleLines + 1)
-        )
-      );
-      rowHeights.set(lvl, headerH + maxLines * lineH + 22);
+      const rowNodes = levels.get(lvl);
+      for (let i = 0; i < rowNodes.length; i += MAX_COLS) {
+        const chunk = rowNodes.slice(i, i + MAX_COLS);
+        const maxLines = Math.max(
+          1,
+          ...chunk.map((n) =>
+            Math.min((n.displayLines || []).length || 1, maxVisibleLines + 1)
+          )
+        );
+        const height = headerH + maxLines * lineH + 22;
+        bands.push({ level: lvl, nodes: chunk, height });
+      }
     }
 
-    const maxFilesInLevel = Math.max(
-      1,
-      ...[...levels.values()].map((l) => l.length)
-    );
-    const gapY = Math.round(
-      (baseGapY + Math.max(0, maxFilesInLevel - 3) * 8) * scaleY
-    );
-    const totalBoxesHeight = [...rowHeights.values()].reduce(
-      (acc, h) => acc + h,
-      0
-    );
+    const maxFilesInLevel = Math.max(1, ...[...levels.values()].map((l) => l.length));
+    const gapY = Math.round((baseGapY + Math.max(0, maxFilesInLevel - 3) * 8) * scaleY * 1.3);
 
-    const canvasW = Math.max(
-      viewW,
-      800,
-      maxFilesInLevel * (boxW + gapX) - gapX + topPadding * 2
-    );
-    const canvasH = Math.max(
-      viewH,
-      500,
-      totalBoxesHeight +
-        Math.max(0, sortedLevels.length - 1) * gapY +
-        topPadding +
-        bottomPadding
-    );
+    let totalBoxesHeight = 0;
+    bands.forEach((band, idx) => {
+      totalBoxesHeight += band.height;
+      if (idx < bands.length - 1) {
+        const next = bands[idx + 1];
+        totalBoxesHeight += next.level === band.level ? SUB_ROW_GAP : gapY;
+      }
+    });
+
+    const maxNodesInBand = Math.max(1, ...bands.map((b) => b.nodes.length));
+    const canvasW = Math.max(viewW, 800, maxNodesInBand * (boxW + gapX) - gapX + 80);
+    const canvasH = Math.max(viewH, 500, totalBoxesHeight + topPadding + bottomPadding);
 
     this.canvas.width = canvasW;
     this.canvas.height = canvasH;
@@ -239,9 +316,9 @@ export class Viewer {
     this.nodePositions.clear();
     let currentY = topPadding;
 
-    sortedLevels.forEach((lvl) => {
-      const nodesInRow = levels.get(lvl);
-      const boxH = rowHeights.get(lvl);
+    bands.forEach((band, idx) => {
+      const nodesInRow = band.nodes;
+      const boxH = band.height;
       const rowWidth = nodesInRow.length * boxW + (nodesInRow.length - 1) * gapX;
       const startX = (canvasW - rowWidth) / 2;
 
@@ -259,7 +336,11 @@ export class Viewer {
         });
       });
 
-      currentY += boxH + gapY;
+      currentY += boxH;
+      if (idx < bands.length - 1) {
+        const next = bands[idx + 1];
+        currentY += next.level === band.level ? SUB_ROW_GAP : gapY;
+      }
     });
   }
 
@@ -268,12 +349,14 @@ export class Viewer {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
 
+    const activeId = this.pinnedNodeId !== null ? this.pinnedNodeId : this.hoveredNodeId;
+    const hasActive = activeId !== null;
     const hasHover = this.hoveredNodeId !== null;
     const activeNodes = new Set();
     const activeEdges = new Set();
 
-    if (hasHover) {
-      activeNodes.add(this.hoveredNodeId);
+    if (hasActive) {
+      activeNodes.add(activeId);
 
       const collectDependenciesDown = (nodeId) => {
         const pos = this.nodePositions.get(nodeId);
@@ -299,8 +382,8 @@ export class Viewer {
         }
       };
 
-      collectDependenciesDown(this.hoveredNodeId);
-      collectDependentsUp(this.hoveredNodeId);
+      collectDependenciesDown(activeId);
+      collectDependentsUp(activeId);
     }
 
     const allEdges = [];
@@ -308,7 +391,7 @@ export class Viewer {
       for (const childId of parentPos.node.includes || []) {
         const childPos = this.nodePositions.get(childId);
         if (!childPos) continue;
-        const isHighlighted = hasHover && activeEdges.has(`${parentId}->${childId}`);
+        const isHighlighted = hasActive && activeEdges.has(`${parentId}->${childId}`);
         allEdges.push({ parentPos, childPos, isHighlighted, childId, parentId });
       }
     }
@@ -343,22 +426,22 @@ export class Viewer {
     const highlightedEdges = allEdges.filter((e) => e.isHighlighted);
 
     for (const edge of normalEdges) {
-      this.drawEdge(ctx, edge, false, hasHover, false);
+      this.drawEdge(ctx, edge, false, hasActive, false);
     }
 
     for (const [id, pos] of this.nodePositions.entries()) {
-      const dimmed = hasHover && !activeNodes.has(id);
-      const highlighted = hasHover && id === this.hoveredNodeId;
-      this.drawNode(ctx, pos, dimmed, highlighted);
+      const dimmedNode = hasActive && !activeNodes.has(id);
+      const highlightedNode = hasActive && id === activeId;
+      this.drawNode(ctx, pos, dimmedNode, highlightedNode);
     }
 
     for (const edge of highlightedEdges) {
-      this.drawEdge(ctx, edge, true, hasHover, false);
+      this.drawEdge(ctx, edge, true, hasActive, false);
     }
 
     const drawnLabels = [];
     for (const edge of highlightedEdges) {
-      this.drawEdge(ctx, edge, true, hasHover, true, drawnLabels);
+      this.drawEdge(ctx, edge, true, hasActive, true, drawnLabels);
     }
 
     if (hasHover) {
@@ -375,7 +458,7 @@ export class Viewer {
     return 0.14 + (0.72 * index) / (total - 1);
   }
 
-  drawEdge(ctx, edge, isHighlighted, hasHover, onlyLabel = false, drawnLabels = []) {
+  drawEdge(ctx, edge, isHighlighted, hasActive, onlyLabel = false, drawnLabels = []) {
     const {
       childPos,
       parentPos,
@@ -400,7 +483,7 @@ export class Viewer {
       endY = parentPos.y + parentPos.h + 2;
     }
 
-    const headLen = isHighlighted ? 10 : 8;
+    const headLen = isHighlighted ? 12 : 8;
     const distY = Math.abs(startY - endY);
     const handleOffset = sameRow
       ? 40
@@ -469,7 +552,7 @@ export class Viewer {
         ctx.stroke();
 
         ctx.fillStyle = t.edgeHighlight;
-        ctx.font = "600 10px system-ui, sans-serif";
+        ctx.font = "600 12px system-ui, sans-serif";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText("#include", chosenX, chosenY);
@@ -487,16 +570,20 @@ export class Viewer {
     ctx.moveTo(startX, startY);
     ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, lineEndX, lineEndY);
 
+    let strokeColor;
+    let lineWidth;
     if (isHighlighted) {
-      ctx.strokeStyle = t.edgeHighlight;
-      ctx.lineWidth = 2.2;
-    } else if (hasHover) {
-      ctx.strokeStyle = t.edgeColorDimmed;
-      ctx.lineWidth = 1;
+      strokeColor = t.edgeHighlight;
+      lineWidth = 2.4;
+    } else if (hasActive) {
+      strokeColor = t.edgeArrowDimmed;
+      lineWidth = 1;
     } else {
-      ctx.strokeStyle = t.edgeColor;
-      ctx.lineWidth = 1.3;
+      strokeColor = t.edgeArrow;
+      lineWidth = 1.6;
     }
+    ctx.strokeStyle = strokeColor;
+    ctx.lineWidth = lineWidth;
     ctx.stroke();
 
     ctx.beginPath();
@@ -512,7 +599,7 @@ export class Viewer {
     ctx.closePath();
     ctx.fillStyle = isHighlighted
       ? t.edgeHighlight
-      : hasHover
+      : hasActive
       ? t.edgeArrowDimmed
       : t.edgeArrow;
     ctx.fill();
@@ -522,36 +609,48 @@ export class Viewer {
 
   drawNode(ctx, pos, dimmed, highlighted) {
     const { x, y, w, h, headerH, lineH, maxVisibleLines, node } = pos;
-    const t = this.theme;
     const kind = this.getNodeKind(node);
 
     ctx.save();
-    if (dimmed) ctx.globalAlpha = 0.28;
+    if (dimmed) ctx.globalAlpha = 0.25;
 
-    let bg = t.cppBg;
-    let border = t.cppBorder;
+    const t = this.theme;
+    let bg = t.extBg;
+    let border = t.extBorder;
+    let text = t.textLight;
 
-    if (kind === "ext") {
-      bg = t.extBg;
-      border = t.extBorder;
+    if (kind === "cpp") {
+      bg = highlighted ? t.cppBgHover : t.cppBg;
+      border = t.cppBorder;
+      text = t.textLight;
     } else if (kind === "h") {
       bg = highlighted ? t.hBgHover : t.hBg;
       border = t.hBorder;
+      text = t.textLight;
     } else if (kind === "rc") {
-      bg = highlighted ? t.cppBgHover : t.cppBg;
-      border = t.hBorder;
-    } else {
-      bg = highlighted ? t.cppBgHover : t.cppBg;
+      bg = highlighted ? t.rcBgHover : t.rcBg;
+      border = t.rcBorder;
+      text = t.textLight;
+    } else if (kind === "std") {
+      bg = t.stdBg;
+      border = t.stdBorder;
+      text = t.textLight;
+    } else if (kind === "ext") {
+      bg = t.extBg;
+      border = t.extBorder;
+      text = t.textLight;
     }
 
     this.roundRectPath(ctx, x, y, w, h, 8);
     ctx.fillStyle = bg;
     ctx.fill();
 
-    if (kind === "ext") {
+    if (kind === "ext" || kind === "std") {
       ctx.setLineDash([5, 4]);
     }
-    ctx.lineWidth = highlighted ? 2.4 : 1.5;
+    let lineWidth = highlighted ? 2.4 : 1.5;
+    if (kind === "rc") lineWidth = highlighted ? 2.4 : 2;
+    ctx.lineWidth = lineWidth;
     ctx.strokeStyle = highlighted ? t.edgeHighlight : border;
     ctx.stroke();
     ctx.setLineDash([]);
@@ -565,15 +664,11 @@ export class Viewer {
 
     const title = node.name;
     const maxTitleW = Math.max(40, w - 20);
-    ctx.fillStyle = highlighted ? t.textHighlight : t.textLight;
-    ctx.font = "700 12.5px system-ui, sans-serif";
+    ctx.fillStyle = text;
+    ctx.font = "700 14px system-ui, sans-serif";
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.fillText(
-      this.truncateText(ctx, title, maxTitleW),
-      x + 10,
-      y + headerH / 2 + 0.5
-    );
+    ctx.fillText(this.truncateText(ctx, title, maxTitleW), x + 10, y + headerH / 2 + 0.5);
 
     const lines =
       node.displayLines && node.displayLines.length > 0
@@ -583,27 +678,19 @@ export class Viewer {
     const remaining = lines.length - visible.length;
     const bodyStartY = y + headerH + 8;
 
-    ctx.font = "400 11px Consolas, monospace";
+    ctx.font = "400 12px Consolas, monospace";
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
 
     visible.forEach((line, idx) => {
-      ctx.fillStyle = kind === "ext" ? t.textMuted : t.textLight;
-      ctx.fillText(
-        this.truncateText(ctx, line, w - 20),
-        x + 10,
-        bodyStartY + idx * lineH
-      );
+      ctx.fillStyle = kind === "ext" ? t.textMuted : text;
+      ctx.fillText(this.truncateText(ctx, line, w - 20), x + 10, bodyStartY + idx * lineH);
     });
 
     if (remaining > 0) {
-      ctx.font = "700 11px system-ui, sans-serif";
+      ctx.font = "700 12px system-ui, sans-serif";
       ctx.fillStyle = t.edgeHighlight;
-      ctx.fillText(
-        `… ще ${remaining}`,
-        x + 10,
-        bodyStartY + visible.length * lineH
-      );
+      ctx.fillText(`… ще ${remaining}`, x + 10, bodyStartY + visible.length * lineH);
     }
 
     ctx.restore();
@@ -611,11 +698,11 @@ export class Viewer {
 
   drawTooltip(ctx, node, lines) {
     const t = this.theme;
-    const font = "400 11px Consolas, monospace";
-    const lineH = 16;
+    const font = "400 12px Consolas, monospace";
+    const lineH = 18;
     const padX = 10;
     const padY = 8;
-    const titleH = 20;
+    const titleH = 22;
 
     ctx.save();
     ctx.font = font;
@@ -644,7 +731,7 @@ export class Viewer {
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
     ctx.fillStyle = t.textHighlight;
-    ctx.font = "700 12px system-ui, sans-serif";
+    ctx.font = "700 13px system-ui, sans-serif";
     ctx.fillText(node.name, x + padX, y + padY);
 
     ctx.font = font;
