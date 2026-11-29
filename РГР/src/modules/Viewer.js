@@ -5,6 +5,7 @@ export class Viewer {
     this.nodePositions = new Map();
     this.hoveredNodeId = null;
     this.pinnedNodeId = null;
+    this.mainNodeId = null;
     this.pointerPos = { x: 0, y: 0 };
     this.lastNodes = [];
     this.theme = this.loadTheme();
@@ -65,12 +66,18 @@ export class Viewer {
     this.nodePositions.clear();
     this.hoveredNodeId = null;
     this.pinnedNodeId = null;
+    this.mainNodeId = null;
     this.lastNodes = [];
     if (this.canvas) {
       this.canvas.width = 0;
       this.canvas.height = 0;
       this.canvas.style.cursor = "default";
     }
+  }
+
+  setMainFile(id) {
+    this.mainNodeId = id || null;
+    this.drawScene();
   }
 
   handleMouseMove(e) {
@@ -141,6 +148,9 @@ export class Viewer {
     this.hoveredNodeId = null;
     this.pinnedNodeId = null;
     this.calculateLayout(fileNodes);
+    if (this.mainNodeId !== null && !this.nodePositions.has(this.mainNodeId)) {
+      this.mainNodeId = null;
+    }
     this.drawScene();
     const wrapper = this.canvas.parentElement;
     if (wrapper) {
@@ -155,6 +165,9 @@ export class Viewer {
     this.pinnedNodeId = null;
     this.canvas.style.cursor = "default";
     this.calculateLayout(this.lastNodes);
+    if (this.mainNodeId !== null && !this.nodePositions.has(this.mainNodeId)) {
+      this.mainNodeId = null;
+    }
     this.drawScene();
   }
 
@@ -349,14 +362,20 @@ export class Viewer {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
 
-    const activeId = this.pinnedNodeId !== null ? this.pinnedNodeId : this.hoveredNodeId;
-    const hasActive = activeId !== null;
+    const interactionId =
+      this.pinnedNodeId !== null ? this.pinnedNodeId : this.hoveredNodeId;
+    const hasInteraction = interactionId !== null;
+    const hasMain =
+      !hasInteraction &&
+      this.mainNodeId !== null &&
+      this.nodePositions.has(this.mainNodeId);
+    const hasActive = hasInteraction || hasMain;
     const hasHover = this.hoveredNodeId !== null;
     const activeNodes = new Set();
     const activeEdges = new Set();
 
-    if (hasActive) {
-      activeNodes.add(activeId);
+    if (hasInteraction) {
+      activeNodes.add(interactionId);
 
       const collectDependenciesDown = (nodeId) => {
         const pos = this.nodePositions.get(nodeId);
@@ -382,8 +401,27 @@ export class Viewer {
         }
       };
 
-      collectDependenciesDown(activeId);
-      collectDependentsUp(activeId);
+      collectDependenciesDown(interactionId);
+      collectDependentsUp(interactionId);
+    } else if (hasMain) {
+      const visited = new Set();
+      const stack = [this.mainNodeId];
+      visited.add(this.mainNodeId);
+      activeNodes.add(this.mainNodeId);
+      while (stack.length > 0) {
+        const nodeId = stack.pop();
+        const pos = this.nodePositions.get(nodeId);
+        if (!pos) continue;
+        for (const childId of pos.node.includes || []) {
+          if (!this.nodePositions.has(childId)) continue;
+          activeEdges.add(`${nodeId}->${childId}`);
+          if (!visited.has(childId)) {
+            visited.add(childId);
+            activeNodes.add(childId);
+            stack.push(childId);
+          }
+        }
+      }
     }
 
     const allEdges = [];
@@ -429,9 +467,14 @@ export class Viewer {
       this.drawEdge(ctx, edge, false, hasActive, false);
     }
 
+    const highlightedId = hasInteraction
+      ? interactionId
+      : hasMain
+      ? this.mainNodeId
+      : null;
     for (const [id, pos] of this.nodePositions.entries()) {
       const dimmedNode = hasActive && !activeNodes.has(id);
-      const highlightedNode = hasActive && id === activeId;
+      const highlightedNode = hasActive && id === highlightedId;
       this.drawNode(ctx, pos, dimmedNode, highlightedNode);
     }
 

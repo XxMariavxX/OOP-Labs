@@ -5,12 +5,20 @@ export class Manager {
 
     this.folderInput = document.getElementById("folderInput");
     this.status = document.getElementById("status");
+    this.mainFileSelect = document.getElementById("mainFileSelect");
 
     this.initEv();
   }
 
   initEv() {
     this.initPicker();
+
+    if (this.mainFileSelect) {
+      this.mainFileSelect.addEventListener("change", (e) => {
+        const value = e.target.value;
+        if (this.viewer) this.viewer.setMainFile(value === "" ? null : value);
+      });
+    }
 
     if (this.folderInput) {
       this.folderInput.addEventListener("change", async (e) => {
@@ -111,6 +119,29 @@ export class Manager {
         if (this.status) this.status.textContent = msg;
       });
 
+      if (this.mainFileSelect) {
+        this.mainFileSelect.innerHTML = "";
+        const placeholder = document.createElement("option");
+        placeholder.value = "";
+        placeholder.textContent = "Головний файл (.cpp)";
+        placeholder.disabled = true;
+        placeholder.selected = true;
+        this.mainFileSelect.appendChild(placeholder);
+
+        const cppNodes = (this.analysis.fileNodes || [])
+          .filter((n) => /\.cpp$/i.test(n.name))
+          .slice()
+          .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+        for (const node of cppNodes) {
+          const option = document.createElement("option");
+          option.value = node.id;
+          option.textContent = node.name;
+          this.mainFileSelect.appendChild(option);
+        }
+        this.mainFileSelect.disabled = false;
+        this.mainFileSelect.value = "";
+      }
+
       if (this.status) {
         this.status.textContent = `Папка "${folderName}":   C++ файлів ${this.analysis.cppFilesCount}`;
       }
@@ -124,6 +155,17 @@ export class Manager {
         this.status.textContent = `Помилка: ${message}`;
       }
       if (this.viewer) this.viewer.reset();
+      if (this.mainFileSelect) {
+        this.mainFileSelect.innerHTML = "";
+        const placeholder = document.createElement("option");
+        placeholder.value = "";
+        placeholder.textContent = "Головний файл (.cpp)";
+        placeholder.disabled = true;
+        placeholder.selected = true;
+        this.mainFileSelect.appendChild(placeholder);
+        this.mainFileSelect.disabled = true;
+        this.mainFileSelect.value = "";
+      }
       console.error("processFiles error:", err);
     }
   }

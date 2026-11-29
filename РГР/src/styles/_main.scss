@@ -41,6 +41,37 @@ body {
     display: none !important;
   }
 
+  &__select {
+    background-color: $bg-panel;
+    color: $text-light;
+    border: 1px solid $border-color;
+    border-radius: 8px;
+    padding: 12px 16px;
+    font-size: 16px;
+    font-family: inherit;
+    cursor: pointer;
+    transition: border-color 0.2s ease;
+
+    &:hover:not(:disabled) {
+      border-color: $accent-pink;
+    }
+
+    &:focus {
+      outline: none;
+      border-color: $accent-pink;
+    }
+
+    &:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    option {
+      background-color: $bg-panel;
+      color: $text-light;
+    }
+  }
+
   &__btn {
     border: none;
     font-family: inherit;
