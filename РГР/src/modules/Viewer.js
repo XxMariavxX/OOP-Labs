@@ -183,7 +183,7 @@ export class Viewer {
 
   calculateLayout(fileNodes) {
     const MAX_COLS = 5;
-    const SUB_ROW_GAP = Math.round(24 * 1.3);
+    const SUB_ROW_GAP = Math.round(16 * 1.15);
 
     const isSystemNode = (node) => {
       if (!node || !node.isExternal) return false;
@@ -280,16 +280,16 @@ export class Viewer {
 
     const scaleX = Math.min(1, Math.max(0.55, viewW / 1100));
     const scaleY = Math.min(1, Math.max(0.5, viewH / 800));
-    const boxScale = Math.min(1, Math.max(0.62, viewW / 1000));
+    const boxScale = Math.min(1, Math.max(0.62, viewW / 900));
 
-    const boxW = Math.max(228, Math.round(260 * boxScale));
-    const headerH = Math.max(34, Math.round(34 * Math.max(0.85, boxScale)));
-    const lineH = Math.max(16, Math.round(16 * Math.max(0.875, boxScale)));
+    const boxW = Math.max(184, Math.round(210 * boxScale));
+    const headerH = Math.max(28, Math.round(28 * Math.max(0.85, boxScale)));
+    const lineH = Math.max(13, Math.round(13 * Math.max(0.875, boxScale)));
     const maxVisibleLines = 5;
-    const gapX = Math.max(56, Math.round(72 * scaleX));
-    const baseGapY = 100;
-    const topPadding = 56;
-    const bottomPadding = 130;
+    const gapX = Math.max(36, Math.round(48 * scaleX));
+    const baseGapY = 72;
+    const topPadding = 36;
+    const bottomPadding = 80;
 
     const bands = [];
     for (const lvl of sortedLevels) {
@@ -302,13 +302,13 @@ export class Viewer {
             Math.min((n.displayLines || []).length || 1, maxVisibleLines + 1)
           )
         );
-        const height = headerH + maxLines * lineH + 22;
+        const height = headerH + maxLines * lineH + 14;
         bands.push({ level: lvl, nodes: chunk, height });
       }
     }
 
     const maxFilesInLevel = Math.max(1, ...[...levels.values()].map((l) => l.length));
-    const gapY = Math.round((baseGapY + Math.max(0, maxFilesInLevel - 3) * 8) * scaleY * 1.3);
+    const gapY = Math.round((baseGapY + Math.max(0, maxFilesInLevel - 3) * 6) * scaleY * 1.15);
 
     let totalBoxesHeight = 0;
     bands.forEach((band, idx) => {
@@ -708,7 +708,7 @@ export class Viewer {
     const title = node.name;
     const maxTitleW = Math.max(40, w - 20);
     ctx.fillStyle = text;
-    ctx.font = "700 14px system-ui, sans-serif";
+    ctx.font = "700 13px system-ui, sans-serif";
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     ctx.fillText(this.truncateText(ctx, title, maxTitleW), x + 10, y + headerH / 2 + 0.5);
@@ -719,9 +719,9 @@ export class Viewer {
         : ["(немає #include)"];
     const visible = lines.slice(0, maxVisibleLines);
     const remaining = lines.length - visible.length;
-    const bodyStartY = y + headerH + 8;
+    const bodyStartY = y + headerH + 7;
 
-    ctx.font = "400 12px Consolas, monospace";
+    ctx.font = "400 11px Consolas, monospace";
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
 
@@ -731,7 +731,7 @@ export class Viewer {
     });
 
     if (remaining > 0) {
-      ctx.font = "700 12px system-ui, sans-serif";
+      ctx.font = "700 11px system-ui, sans-serif";
       ctx.fillStyle = t.edgeHighlight;
       ctx.fillText(`… ще ${remaining}`, x + 10, bodyStartY + visible.length * lineH);
     }

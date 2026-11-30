@@ -40,32 +40,6 @@ body {
 .main__folder-input {
   display: none !important;
 }
-.main__select {
-  background-color: #271637;
-  color: #C0B2B2;
-  border: 1px solid #6E4468;
-  border-radius: 8px;
-  padding: 12px 16px;
-  font-size: 16px;
-  font-family: inherit;
-  cursor: pointer;
-  transition: border-color 0.2s ease;
-}
-.main__select:hover:not(:disabled) {
-  border-color: #E8A0C4;
-}
-.main__select:focus {
-  outline: none;
-  border-color: #E8A0C4;
-}
-.main__select:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-.main__select option {
-  background-color: #271637;
-  color: #C0B2B2;
-}
 .main__btn {
   border: none;
   font-family: inherit;
@@ -80,6 +54,11 @@ body {
 }
 .main__btn:hover {
   background-color: #E8A0C4;
+}
+.main__or {
+  color: #A5878F;
+  font-size: 18px;
+  font-weight: 600;
 }
 .main__status-bar {
   padding: 6px 20px;
@@ -96,8 +75,22 @@ body {
 .main__canvas-wrapper {
   flex: 1;
   position: relative;
-  overflow: auto;
+  overflow-x: scroll;
+  overflow-y: auto;
   background-color: #0C081C;
+  scrollbar-color: #E8A0C4 #271637;
+  scrollbar-width: thin;
+}
+.main__canvas-wrapper::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+.main__canvas-wrapper::-webkit-scrollbar-track {
+  background-color: #271637;
+}
+.main__canvas-wrapper::-webkit-scrollbar-thumb {
+  background-color: #E8A0C4;
+  border-radius: 7px;
 }
 .main__canvas {
   display: block;

@@ -1,24 +1,33 @@
+function getProjectRoot(filePath) {
+  if (!filePath) return "";
+  const normalized = String(filePath).replace(/\\/g, "/").replace(/\/+$/, "");
+  const slashIndex = normalized.lastIndexOf("/");
+  return slashIndex === -1 ? "" : normalized.slice(0, slashIndex);
+}
+
+function getRootName(filePath) {
+  const root = getProjectRoot(filePath);
+  if (!root) return "";
+  const parts = root.split("/").filter(Boolean);
+  return parts.length > 0 ? parts[0] : root;
+}
+
 export class Manager {
   constructor(analysis, viewer) {
     this.analysis = analysis;
     this.viewer = viewer;
 
     this.folderInput = document.getElementById("folderInput");
+    this.fileInput = document.getElementById("fileInput");
     this.status = document.getElementById("status");
-    this.mainFileSelect = document.getElementById("mainFileSelect");
+    this.pickFileBtn = document.getElementById("pickFileBtn");
 
     this.initEv();
   }
 
   initEv() {
     this.initPicker();
-
-    if (this.mainFileSelect) {
-      this.mainFileSelect.addEventListener("change", (e) => {
-        const value = e.target.value;
-        if (this.viewer) this.viewer.setMainFile(value === "" ? null : value);
-      });
-    }
+    this.initFilePicker();
 
     if (this.folderInput) {
       this.folderInput.addEventListener("change", async (e) => {
@@ -32,11 +41,42 @@ export class Manager {
           if (/\.(cpp|h|rc)$/i.test(f.name)) files.push(f);
         }
 
-        const folderName = files.length > 0 && files[0].webkitRelativePath
-          ? files[0].webkitRelativePath.split("/")[0]
-          : (files.length > 0 ? files[0].name : "");
+        const folderName =
+          files.length > 0
+            ? getRootName(files[0].webkitRelativePath || files[0].name) ||
+              files[0].name
+            : "";
 
-        await this.processFiles(files, folderName);
+        await this.processFiles(files, `Папка "${folderName}"`);
+      });
+    }
+
+    if (this.fileInput) {
+      this.fileInput.addEventListener("change", async (e) => {
+        if (this.status) this.status.textContent = "Читання файлів...";
+        if (this.viewer) this.viewer.reset();
+
+        const raw = e.target.files || [];
+        const files = [];
+        for (let i = 0; i < raw.length; i++) {
+          const f = raw[i];
+          if (/\.(cpp|h|hpp|cc|cxx|rc)$/i.test(f.name)) files.push(f);
+        }
+
+        if (files.length === 0) {
+          if (this.status) this.status.textContent = "Не обрано жодного C++ файлу";
+          return;
+        }
+
+        const mainId = files[0].name;
+        const rootName = getRootName(
+          files[0].webkitRelativePath || files[0].name
+        );
+        const label =
+          rootName && rootName !== mainId
+            ? `Файл "${mainId}" (папка "${rootName}")`
+            : `Файл "${mainId}"`;
+        await this.processFiles(files, label, mainId);
       });
     }
   }
@@ -78,7 +118,100 @@ export class Manager {
         return;
       }
 
-      await this.processFiles(files, dirHandle.name);
+      await this.processFiles(files, `Папка "${dirHandle.name}"`);
+    });
+  }
+
+  initFilePicker() {
+    if (!this.pickFileBtn) return;
+
+    this.pickFileBtn.addEventListener("click", async () => {
+      if (window.showOpenFilePicker) {
+        let handles;
+        try {
+          handles = await window.showOpenFilePicker({
+            multiple: true,
+            types: [
+              {
+                description: "C++ files",
+                accept: {
+                  "text/plain": [".cpp", ".h", ".hpp", ".cc", ".cxx", ".rc"],
+                },
+              },
+            ],
+          });
+        } catch (err) {
+          if (err && err.name === "AbortError") return;
+          if (this.status) this.status.textContent = `Помилка вибору файлу: ${err && err.message ? err.message : err}`;
+          console.error(err);
+          return;
+        }
+
+        const files = [];
+        try {
+          for (const handle of handles) {
+            const file = await handle.getFile();
+            if (/\.(cpp|h|hpp|cc|cxx|rc)$/i.test(file.name)) files.push(file);
+          }
+        } catch (err) {
+          if (this.status) this.status.textContent = `Помилка: ${err && err.message ? err.message : err}`;
+          console.error(err);
+          return;
+        }
+
+        if (files.length === 0) {
+          if (this.status) this.status.textContent = "Не обрано жодного C++ файлу";
+          return;
+        }
+
+        const mainId = files[0].name;
+        let dirHandle = null;
+
+        if (window.showDirectoryPicker) {
+          try {
+            dirHandle = await window.showDirectoryPicker();
+          } catch (err) {
+            if (
+              err &&
+              (err.name === "AbortError" || err.name === "SecurityError")
+            ) {
+              dirHandle = null;
+            } else {
+              if (this.status) this.status.textContent = `Помилка вибору папки: ${err && err.message ? err.message : err}`;
+              console.error(err);
+              return;
+            }
+          }
+        }
+
+        if (dirHandle) {
+          if (this.status) this.status.textContent = "Читання файлів...";
+          if (this.viewer) this.viewer.reset();
+          this.scanned = 0;
+          const scanned = [];
+          try {
+            await this.collectHandle(dirHandle, scanned);
+          } catch (err) {
+            if (this.status) this.status.textContent = `Помилка: ${err && err.message ? err.message : err}`;
+            console.error(err);
+            return;
+          }
+
+          if (scanned.length > 0) {
+            await this.processFiles(
+              scanned,
+              `Файл "${mainId}" (папка "${dirHandle.name}")`,
+              mainId
+            );
+            return;
+          }
+        }
+
+        await this.processFiles(files, `Файл "${mainId}"`, mainId);
+        return;
+      }
+
+      if (this.fileInput) this.fileInput.click();
     });
   }
 
@@ -99,7 +232,7 @@ export class Manager {
     }
   }
 
-  async processFiles(files, folderName = "") {
+  async processFiles(files, statusLabel = "", mainFileId = null) {
     if (this.viewer) this.viewer.reset();
     try {
       const cppFiles = (files || []).filter(
@@ -119,34 +252,18 @@ export class Manager {
         if (this.status) this.status.textContent = msg;
       });
 
-      if (this.mainFileSelect) {
-        this.mainFileSelect.innerHTML = "";
-        const placeholder = document.createElement("option");
-        placeholder.value = "";
-        placeholder.textContent = "Головний файл (.cpp)";
-        placeholder.disabled = true;
-        placeholder.selected = true;
-        this.mainFileSelect.appendChild(placeholder);
-
-        const cppNodes = (this.analysis.fileNodes || [])
-          .filter((n) => /\.cpp$/i.test(n.name))
-          .slice()
-          .sort((a, b) => String(a.name).localeCompare(String(b.name)));
-        for (const node of cppNodes) {
-          const option = document.createElement("option");
-          option.value = node.id;
-          option.textContent = node.name;
-          this.mainFileSelect.appendChild(option);
-        }
-        this.mainFileSelect.disabled = false;
-        this.mainFileSelect.value = "";
-      }
+      const resolvedMain =
+        mainFileId && this.analysis.fileNodes.some((n) => n.id === mainFileId)
+          ? mainFileId
+          : null;
 
       if (this.status) {
-        this.status.textContent = `Папка "${folderName}":   C++ файлів ${this.analysis.cppFilesCount}`;
+        const label = statusLabel || "Проєкт";
+        this.status.textContent = `${label}:   C++ файлів ${this.analysis.cppFilesCount}`;
       }
 
       if (this.viewer) {
+        this.viewer.setMainFile(resolvedMain);
         this.viewer.render(this.analysis.fileNodes);
       }
     } catch (err) {
@@ -155,17 +272,6 @@ export class Manager {
         this.status.textContent = `Помилка: ${message}`;
       }
       if (this.viewer) this.viewer.reset();
-      if (this.mainFileSelect) {
-        this.mainFileSelect.innerHTML = "";
-        const placeholder = document.createElement("option");
-        placeholder.value = "";
-        placeholder.textContent = "Головний файл (.cpp)";
-        placeholder.disabled = true;
-        placeholder.selected = true;
-        this.mainFileSelect.appendChild(placeholder);
-        this.mainFileSelect.disabled = true;
-        this.mainFileSelect.value = "";
-      }
       console.error("processFiles error:", err);
     }
   }
