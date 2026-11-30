@@ -41,6 +41,17 @@ body {
     display: none !important;
   }
 
+  &__select {
+    font-family: inherit;
+    font-size: 14px;
+    padding: 6px 10px;
+    border-radius: 6px;
+    border: 1px solid $border-color;
+    background-color: $bg-page;
+    color: $text-light;
+    max-width: 260px;
+  }
+
   &__btn {
     border: none;
     font-family: inherit;

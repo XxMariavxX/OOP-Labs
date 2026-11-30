@@ -3,6 +3,7 @@ export class Analysis {
     this.files = [];
     this.cppFilesCount = 0;
     this.fileNodes = [];
+    this.skipped = [];
   }
 
   getNormalizedPath(file) {
@@ -52,7 +53,14 @@ export class Analysis {
     for (let i = 0; i < filtered.length; i += BATCH) {
       const batch = filtered.slice(i, i + BATCH);
       for (const file of batch) {
-        const text = await file.text();
+        let text;
+        try {
+          text = await file.text();
+        } catch (err) {
+          console.warn("Не вдалося прочитати файл:", file.name, err);
+          this.skipped.push(file.name);
+          continue;
+        }
         const rawIncludes = [];
         const regex = /#include\s+(["<][^">]+[">])/g;
         let match;
@@ -178,10 +186,11 @@ export class Analysis {
     return fileNodes;
   }
 
-  async finder(files, onProgress) {
+  async finder(files, onProgress, mainFileId = null) {
     if (!files) throw new Error("Список файлів порожній.");
 
     this.fileNodes = [];
+    this.skipped = [];
     this.files = Array.from(files);
 
     const cppFiles = this.files.filter((f) =>
@@ -196,6 +205,22 @@ export class Analysis {
 
     const result = await this.parseFiles(this.files, onProgress);
     this.fileNodes = this.calculateLevels(result.fileNodes, result.pathMap);
+
+    if (mainFileId && result.pathMap.has(mainFileId)) {
+      const keep = new Set([mainFileId]);
+      const queue = [mainFileId];
+      while (queue.length > 0) {
+        const node = result.pathMap.get(queue.shift());
+        for (const incId of node.includes) {
+          if (!keep.has(incId)) {
+            keep.add(incId);
+            queue.push(incId);
+          }
+        }
+      }
+      this.fileNodes = this.fileNodes.filter((n) => keep.has(n.id));
+      this.cppFilesCount = this.fileNodes.filter((n) => !n.isExternal).length;
+    }
 
     return this.fileNodes;
   }
