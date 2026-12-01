@@ -51,7 +51,6 @@ export class Viewer {
       extBorder: getVar("--node-ext-border", "#896378"),
 
       edgeColor: getVar("--edge-color", "rgba(165, 135, 143, 0.38)"),
-      edgeColorDimmed: getVar("--edge-color-dimmed", "rgba(165, 135, 143, 0.08)"),
       edgeArrow: getVar("--edge-arrow", "rgba(165, 135, 143, 0.5)"),
       edgeArrowDimmed: getVar("--edge-arrow-dimmed", "rgba(165, 135, 143, 0.1)"),
       edgeHighlight: getVar("--edge-highlight", "#C0B2B2"),
