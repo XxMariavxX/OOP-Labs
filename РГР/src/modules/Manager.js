@@ -94,31 +94,13 @@ export class Manager {
       return;
     }
 
-    let projectFiles = this.projectFiles;
-    if (projectFiles.length > 0) {
-      const seen = new Set(projectFiles.map((f) => this.getFileId(f)));
-      const merged = [...projectFiles];
-      for (const f of filtered) {
-        const id = this.getFileId(f);
-        if (!seen.has(id)) {
-          seen.add(id);
-          merged.push(f);
-        }
-      }
-      projectFiles = merged;
-    } else {
-      projectFiles = filtered;
-    }
-
     const mainId = filtered.length === 1 ? this.getFileId(filtered[0]) : null;
-    const label = filtered.length === 1
-      ? `Файл "${filtered[0].name}"`
-      : `Файли (${filtered.length})`;
-    const baseLabel = this.projectFiles.length > 0 && this.projectLabel
-      ? this.projectLabel
-      : label;
+    const label =
+      filtered.length === 1
+        ? `Файл "${filtered[0].name}"`
+        : `Файли (${filtered.length})`;
 
-    await this.loadProject(projectFiles, baseLabel, mainId);
+    await this.loadProject(filtered, label, mainId);
   }
 
   async processFiles(files, statusLabel = "", mainFileId = null) {

@@ -40,10 +40,15 @@ body {
 .main__folder-input {
   display: none !important;
 }
-.main__or {
-  color: #A5878F;
-  font-size: 18px;
-  font-weight: 600;
+.main__select {
+  font-family: inherit;
+  font-size: 14px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid #6E4468;
+  background-color: #0C081C;
+  color: #C0B2B2;
+  max-width: 260px;
 }
 .main__btn {
   border: none;
@@ -60,7 +65,11 @@ body {
 .main__btn:hover {
   background-color: #E8A0C4;
 }
-
+.main__or {
+  color: #A5878F;
+  font-size: 18px;
+  font-weight: 600;
+}
 .main__status-bar {
   padding: 6px 20px;
   text-align: center;

@@ -206,35 +206,6 @@ export class Analysis {
     const result = await this.parseFiles(this.files, onProgress);
     this.fileNodes = this.calculateLevels(result.fileNodes, result.pathMap);
 
-    if (mainFileId && result.pathMap.has(mainFileId)) {
-      const keep = new Set([mainFileId]);
-      const queue = [mainFileId];
-      while (queue.length > 0) {
-        const currentId = queue.shift();
-        const node = result.pathMap.get(currentId);
-        if (!node) continue;
-
-        // 1. Вглиб: що підключає поточний вузол
-        for (const incId of node.includes) {
-          if (result.pathMap.has(incId) && !keep.has(incId)) {
-            keep.add(incId);
-            queue.push(incId);
-          }
-        }
-
-        // 2. Вгору: хто підключає поточний вузол
-        for (const candidate of this.fileNodes) {
-          if ((candidate.includes || []).includes(currentId) && !keep.has(candidate.id)) {
-            keep.add(candidate.id);
-            queue.push(candidate.id);
-          }
-        }
-      }
-
-      this.fileNodes = this.fileNodes.filter((n) => keep.has(n.id));
-      this.cppFilesCount = this.fileNodes.filter((n) => !n.isExternal).length;
-    }
-
     return this.fileNodes;
   }
 }
