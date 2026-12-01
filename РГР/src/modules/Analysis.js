@@ -206,6 +206,41 @@ export class Analysis {
     const result = await this.parseFiles(this.files, onProgress);
     this.fileNodes = this.calculateLevels(result.fileNodes, result.pathMap);
 
+    if (mainFileId && result.pathMap.has(mainFileId)) {
+      const keep = new Set([mainFileId]);
+
+      // 1. Вглиб: всі залежності вибраного файлу (BFS вниз)
+      const downQueue = [mainFileId];
+      while (downQueue.length > 0) {
+        const currentId = downQueue.shift();
+        const node = result.pathMap.get(currentId);
+        if (!node) continue;
+        for (const incId of node.includes) {
+          if (result.pathMap.has(incId) && !keep.has(incId)) {
+            keep.add(incId);
+            downQueue.push(incId);
+          }
+        }
+      }
+
+      // 2. Вгору: всі файли, що включають вибраний файл (BFS вгору, без збору їхніх залежностей)
+      const upQueue = [mainFileId];
+      const upVisited = new Set([mainFileId]);
+      while (upQueue.length > 0) {
+        const currentId = upQueue.shift();
+        for (const candidate of this.fileNodes) {
+          if ((candidate.includes || []).includes(currentId) && !upVisited.has(candidate.id)) {
+            upVisited.add(candidate.id);
+            keep.add(candidate.id);
+            upQueue.push(candidate.id);
+          }
+        }
+      }
+
+      this.fileNodes = this.fileNodes.filter((n) => keep.has(n.id));
+      this.cppFilesCount = this.fileNodes.filter((n) => !n.isExternal).length;
+    }
+
     return this.fileNodes;
   }
 }

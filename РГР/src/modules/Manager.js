@@ -75,13 +75,14 @@ export class Manager {
   }
 
   formatStatusLabel({ folderName, mainFileName, count, skippedCount }) {
-    const parts = [];
-    if (folderName) parts.push(`Папка "${folderName}"`);
+    let prefix = "Проєкт";
     if (mainFileName) {
-      parts.push(folderName ? `вибраний файл: "${mainFileName}"` : `Вибраний файл: "${mainFileName}"`);
+      const name = String(mainFileName).split("/").pop();
+      prefix = `Вибраний файл: "${name}"`;
+    } else if (folderName) {
+      prefix = `Папка "${folderName}"`;
     }
 
-    const prefix = parts.length > 0 ? parts.join(", ") : "Проєкт";
     const skipped = skippedCount > 0 ? `   не вдалося прочитати: ${skippedCount}` : "";
     return `${prefix}:   C++ файлів ${count}${skipped}`;
   }
@@ -94,13 +95,32 @@ export class Manager {
       return;
     }
 
+    let projectFiles = this.projectFiles;
+    if (projectFiles.length > 0) {
+      const seen = new Set(projectFiles.map((f) => this.getFileId(f)));
+      const merged = [...projectFiles];
+      for (const f of filtered) {
+        const id = this.getFileId(f);
+        if (!seen.has(id)) {
+          seen.add(id);
+          merged.push(f);
+        }
+      }
+      projectFiles = merged;
+    } else {
+      projectFiles = filtered;
+    }
+
     const mainId = filtered.length === 1 ? this.getFileId(filtered[0]) : null;
     const label =
       filtered.length === 1
         ? `Файл "${filtered[0].name}"`
         : `Файли (${filtered.length})`;
+    const baseLabel = this.projectFiles.length > 0 && this.projectLabel
+      ? this.projectLabel
+      : label;
 
-    await this.loadProject(filtered, label, mainId);
+    await this.loadProject(projectFiles, baseLabel, mainId);
   }
 
   async processFiles(files, statusLabel = "", mainFileId = null) {
