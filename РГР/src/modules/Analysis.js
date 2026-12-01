@@ -210,14 +210,27 @@ export class Analysis {
       const keep = new Set([mainFileId]);
       const queue = [mainFileId];
       while (queue.length > 0) {
-        const node = result.pathMap.get(queue.shift());
+        const currentId = queue.shift();
+        const node = result.pathMap.get(currentId);
+        if (!node) continue;
+
+        // 1. Вглиб: що підключає поточний вузол
         for (const incId of node.includes) {
-          if (!keep.has(incId)) {
+          if (result.pathMap.has(incId) && !keep.has(incId)) {
             keep.add(incId);
             queue.push(incId);
           }
         }
+
+        // 2. Вгору: хто підключає поточний вузол
+        for (const candidate of this.fileNodes) {
+          if ((candidate.includes || []).includes(currentId) && !keep.has(candidate.id)) {
+            keep.add(candidate.id);
+            queue.push(candidate.id);
+          }
+        }
       }
+
       this.fileNodes = this.fileNodes.filter((n) => keep.has(n.id));
       this.cppFilesCount = this.fileNodes.filter((n) => !n.isExternal).length;
     }

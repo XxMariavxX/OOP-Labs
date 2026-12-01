@@ -6,9 +6,10 @@ export class Manager {
     this.viewer = viewer;
 
     this.folderInput = document.getElementById("folderInput");
+    this.fileInput = document.getElementById("fileInput");
     this.status = document.getElementById("status");
     this.pickBtn = document.getElementById("pickBtn");
-    this.mainSelect = document.getElementById("mainFileSelect");
+    this.pickFileBtn = document.getElementById("pickFileBtn");
 
     this.projectFiles = [];
     this.projectLabel = "";
@@ -27,12 +28,6 @@ export class Manager {
       this.pickBtn.addEventListener("click", () => this.folderInput.click());
     }
 
-    if (this.mainSelect) {
-      this.mainSelect.addEventListener("change", () => {
-        this.showMain(this.mainSelect.value || null);
-      });
-    }
-
     if (this.folderInput) {
       this.folderInput.addEventListener("change", async (e) => {
         const files = Array.from(e.target.files || []).filter((f) => CPP_NAME.test(f.name));
@@ -43,15 +38,28 @@ export class Manager {
         e.target.value = "";
       });
     }
+
+    if (this.pickFileBtn) {
+      this.pickFileBtn.addEventListener("click", () => {
+        if (this.fileInput) this.fileInput.click();
+      });
+    }
+
+    if (this.fileInput) {
+      this.fileInput.addEventListener("change", async (e) => {
+        const files = Array.from(e.target.files || []).filter((f) => CPP_NAME.test(f.name));
+        await this.openFiles(files);
+        e.target.value = "";
+      });
+    }
   }
 
-  async loadProject(files, label) {
+  async loadProject(files, label, mainFileId = null) {
     if (this.status) this.status.textContent = "Читання файлів...";
     if (this.viewer) this.viewer.reset();
 
     if (files.length === 0) {
       this.projectFiles = [];
-      this.mainSelect.hidden = true;
       if (this.status) this.status.textContent = "Не обрано жодного C++ файлу";
       return;
     }
@@ -59,32 +67,58 @@ export class Manager {
     this.projectFiles = files;
     this.projectLabel = label;
 
-    const sorted = [...files].sort((a, b) =>
-      this.getFileId(a).localeCompare(this.getFileId(b))
-    );
+    const folderMatch = label.match(/^Папка "([^"]+)"/);
+    this.folderName = folderMatch ? folderMatch[1] : null;
+    this.mainFileName = mainFileId;
 
-    this.mainSelect.innerHTML = "";
-    const all = document.createElement("option");
-    all.value = "";
-    all.textContent = "Вся папка";
-    this.mainSelect.appendChild(all);
-    for (const f of sorted) {
-      const option = document.createElement("option");
-      option.value = this.getFileId(f);
-      option.textContent = option.value;
-      this.mainSelect.appendChild(option);
-    }
-    this.mainSelect.value = "";
-    this.mainSelect.hidden = false;
-
-    await this.showMain(null);
+    await this.processFiles(files, label, mainFileId);
   }
 
-  async showMain(mainId) {
-    const label = mainId
-      ? `${this.projectLabel}, головний: "${mainId}"`
-      : this.projectLabel;
-    await this.processFiles(this.projectFiles, label, mainId);
+  formatStatusLabel({ folderName, mainFileName, count, skippedCount }) {
+    const parts = [];
+    if (folderName) parts.push(`Папка "${folderName}"`);
+    if (mainFileName) {
+      parts.push(folderName ? `вибраний файл: "${mainFileName}"` : `Вибраний файл: "${mainFileName}"`);
+    }
+
+    const prefix = parts.length > 0 ? parts.join(", ") : "Проєкт";
+    const skipped = skippedCount > 0 ? `   не вдалося прочитати: ${skippedCount}` : "";
+    return `${prefix}:   C++ файлів ${count}${skipped}`;
+  }
+
+  async openFiles(files) {
+    const filtered = (files || []).filter((f) => CPP_NAME.test(f.name));
+
+    if (filtered.length === 0) {
+      await this.loadProject([], "Файли");
+      return;
+    }
+
+    let projectFiles = this.projectFiles;
+    if (projectFiles.length > 0) {
+      const seen = new Set(projectFiles.map((f) => this.getFileId(f)));
+      const merged = [...projectFiles];
+      for (const f of filtered) {
+        const id = this.getFileId(f);
+        if (!seen.has(id)) {
+          seen.add(id);
+          merged.push(f);
+        }
+      }
+      projectFiles = merged;
+    } else {
+      projectFiles = filtered;
+    }
+
+    const mainId = filtered.length === 1 ? this.getFileId(filtered[0]) : null;
+    const label = filtered.length === 1
+      ? `Файл "${filtered[0].name}"`
+      : `Файли (${filtered.length})`;
+    const baseLabel = this.projectFiles.length > 0 && this.projectLabel
+      ? this.projectLabel
+      : label;
+
+    await this.loadProject(projectFiles, baseLabel, mainId);
   }
 
   async processFiles(files, statusLabel = "", mainFileId = null) {
@@ -112,10 +146,12 @@ export class Manager {
           : null;
 
       if (this.status) {
-        const skipped = this.analysis.skipped.length
-          ? `   не вдалося прочитати: ${this.analysis.skipped.length}`
-          : "";
-        this.status.textContent = `${statusLabel || "Проєкт"}:   C++ файлів ${this.analysis.cppFilesCount}${skipped}`;
+        this.status.textContent = this.formatStatusLabel({
+          folderName: this.folderName,
+          mainFileName: this.mainFileName,
+          count: this.analysis.cppFilesCount,
+          skippedCount: this.analysis.skipped.length,
+        });
       }
 
       if (this.viewer) {
