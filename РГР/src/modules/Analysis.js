@@ -209,7 +209,6 @@ export class Analysis {
     if (mainFileId && result.pathMap.has(mainFileId)) {
       const keep = new Set([mainFileId]);
 
-      // 1. Вглиб: всі залежності вибраного файлу (BFS вниз)
       const downQueue = [mainFileId];
       while (downQueue.length > 0) {
         const currentId = downQueue.shift();
@@ -223,7 +222,6 @@ export class Analysis {
         }
       }
 
-      // 2. Вгору: всі файли, що включають вибраний файл (BFS вгору, без збору їхніх залежностей)
       const upQueue = [mainFileId];
       const upVisited = new Set([mainFileId]);
       while (upQueue.length > 0) {
