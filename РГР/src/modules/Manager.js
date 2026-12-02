@@ -1,4 +1,4 @@
-const CPP_NAME = /\.(cpp|h|hpp|cc|cxx|rc)$/i;
+const CPP_NAME = /\.(cpp|h|rc)$/i;
 
 export class Manager {
   constructor(analysis, viewer) {

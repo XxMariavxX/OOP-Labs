@@ -44,7 +44,7 @@ export class Analysis {
     const nameMap = new Map();
 
     const filtered = files.filter((f) =>
-      /\.(cpp|h|hpp|cc|cxx|rc)$/i.test(f.name)
+      /\.(cpp|h|rc)$/i.test(f.name)
     );
 
     const total = filtered.length;
@@ -194,7 +194,7 @@ export class Analysis {
     this.files = Array.from(files);
 
     const cppFiles = this.files.filter((f) =>
-      /\.(cpp|h|hpp|cc|cxx|rc)$/i.test(f.name)
+      /\.(cpp|h|rc)$/i.test(f.name)
     );
 
     this.cppFilesCount = cppFiles.length;
