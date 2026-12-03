@@ -95,6 +95,8 @@ export class Manager {
       return;
     }
 
+    this.requestId += 1;
+    this.viewer.reset();
     this.pendingMain = descriptor;
     this.setStatus(
       `Щоб побудувати схему для "${file.name}", відкрийте кнопкою "Проєкт" папку, в якій лежить цей файл.`
