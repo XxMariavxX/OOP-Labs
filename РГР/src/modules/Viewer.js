@@ -59,8 +59,6 @@ export class Viewer {
     if (this.canvas) {
       this.canvas.addEventListener("mousemove", (e) => this.handleMouseMove(e));
       this.canvas.addEventListener("mouseleave", () => this.handleMouseLeave());
-      const wrapper = this.canvas.parentElement;
-      if (wrapper) wrapper.addEventListener("scroll", () => this.refreshHover());
       window.addEventListener("resize", () => this.handleResize());
     }
   }
