@@ -1,22 +1,66 @@
+const LAYOUT = {
+  maxCols: 5,
+  maxLines: 5,
+  partPad: 6,
+  titleAbove: 22,
+  titleRow: 24,
+  stack: 12,
+  gapX: 120,
+  dummyW: 90,
+  anchorGap: 46,
+  rowGap: 130,
+  topPad: 30,
+  bottomPad: 60,
+  labelCol: 150,
+  margin: 32,
+  loopDepth: 26,
+  libMinW: 340,
+  boxMinW: 220,
+  boxBaseW: 320,
+  lineBase: 15,
+  lineMin: 13,
+  maxCanvas: 30000,
+};
+
+const LABEL_FRACTIONS = [0.5, 0.35, 0.65, 0.2, 0.8, 0.12, 0.88, 0.05, 0.95];
+const LABEL_TEXT = "#include";
+const LABEL_PAD_X = 6;
+const LABEL_H = 18;
+const FONT_TITLE = "700 14px system-ui, sans-serif";
+const FONT_BODY = "400 12px Consolas, monospace";
+const FONT_LABEL = "600 12px system-ui, sans-serif";
+const FONT_MORE = "700 12px system-ui, sans-serif";
+const FONT_TOOLTIP = "400 12px Consolas, monospace";
+const FONT_TOOLTIP_TITLE = "700 13px system-ui, sans-serif";
+const EMPTY_PART_TEXT = "(немає #include)";
+
+const RANK = { module: 0, rc: 0, library: 1, external: 2 };
+
 export class Viewer {
   constructor() {
     this.canvas = document.getElementById("myCanvas");
     this.ctx = this.canvas ? this.canvas.getContext("2d") : null;
     this.nodePositions = new Map();
+    this.geoOf = new Map();
+    this.edges = [];
+    this.labels = [];
+    this.dependents = new Map();
+    this.rowBands = [];
     this.hoveredNodeId = null;
-    this.mainNodeId = null;
+    this.pointerClient = null;
     this.pointerPos = { x: 0, y: 0 };
+    this.scale = 1;
+    this.logicalW = 0;
+    this.logicalH = 0;
+    this.frame = null;
     this.lastNodes = [];
     this.theme = this.loadTheme();
 
     if (this.canvas) {
       this.canvas.addEventListener("mousemove", (e) => this.handleMouseMove(e));
-      this.canvas.addEventListener("mouseleave", () => {
-        if (this.hoveredNodeId !== null) {
-          this.hoveredNodeId = null;
-          this.drawScene();
-        }
-      });
+      this.canvas.addEventListener("mouseleave", () => this.handleMouseLeave());
+      const wrapper = this.canvas.parentElement;
+      if (wrapper) wrapper.addEventListener("scroll", () => this.refreshHover());
       window.addEventListener("resize", () => this.handleResize());
     }
   }
@@ -61,8 +105,13 @@ export class Viewer {
 
   reset() {
     this.nodePositions.clear();
+    this.geoOf = new Map();
+    this.edges = [];
+    this.labels = [];
+    this.dependents = new Map();
+    this.rowBands = [];
     this.hoveredNodeId = null;
-    this.mainNodeId = null;
+    this.pointerClient = null;
     this.lastNodes = [];
     if (this.canvas) {
       this.canvas.width = 0;
@@ -71,620 +120,917 @@ export class Viewer {
     }
   }
 
-  setMainFile(id) {
-    this.mainNodeId = id || null;
-    this.drawScene();
-  }
-
-  handleMouseMove(e) {
-    if (!this.canvas || this.nodePositions.size === 0) return;
-
-    const rect = this.canvas.getBoundingClientRect();
-    const mouseX = e.clientX - rect.left;
-    const mouseY = e.clientY - rect.top;
-    this.pointerPos = { x: mouseX, y: mouseY };
-
-    let foundId = null;
-    for (const [id, pos] of this.nodePositions.entries()) {
-      if (
-        mouseX >= pos.x &&
-        mouseX <= pos.x + pos.w &&
-        mouseY >= pos.y &&
-        mouseY <= pos.y + pos.h
-      ) {
-        foundId = id;
-        break;
-      }
-    }
-
-    if (foundId !== this.hoveredNodeId) {
-      this.hoveredNodeId = foundId;
-      this.canvas.style.cursor = foundId ? "pointer" : "default";
-      this.drawScene();
-    } else if (foundId !== null) {
-      this.drawScene();
-    }
-  }
-
   render(fileNodes) {
     if (!this.canvas || !this.ctx || !fileNodes || fileNodes.length === 0) return;
     this.theme = this.loadTheme();
     this.lastNodes = fileNodes;
     this.hoveredNodeId = null;
-    this.calculateLayout(fileNodes);
-    if (this.mainNodeId !== null && !this.nodePositions.has(this.mainNodeId)) {
-      this.mainNodeId = null;
-    }
+    this.layout(fileNodes);
     this.drawScene();
-    const wrapper = this.canvas.parentElement;
-    if (wrapper) {
-      wrapper.scrollTop = 0;
-      wrapper.scrollLeft = Math.max(0, (this.canvas.width - wrapper.clientWidth) / 2);
-    }
+    this.centerScroll();
   }
 
   handleResize() {
     if (!this.canvas || !this.ctx || this.lastNodes.length === 0) return;
     this.hoveredNodeId = null;
     this.canvas.style.cursor = "default";
-    this.calculateLayout(this.lastNodes);
-    if (this.mainNodeId !== null && !this.nodePositions.has(this.mainNodeId)) {
-      this.mainNodeId = null;
-    }
+    this.layout(this.lastNodes);
     this.drawScene();
+    this.refreshHover();
   }
 
-  getNodeKind(node) {
-    if (node.isExternal) {
-      if (node.id === "ext:stdlib-group") return "std";
-      return "ext";
+  centerScroll() {
+    const wrapper = this.canvas.parentElement;
+    if (!wrapper) return;
+    wrapper.scrollTop = 0;
+    const overflow = this.canvas.width - wrapper.clientWidth;
+    wrapper.scrollLeft = overflow > LAYOUT.labelCol * 2 ? overflow / 2 : 0;
+  }
+
+  handleMouseMove(e) {
+    this.pointerClient = { x: e.clientX, y: e.clientY };
+    this.refreshHover();
+  }
+
+  handleMouseLeave() {
+    this.pointerClient = null;
+    if (this.hoveredNodeId !== null) {
+      this.hoveredNodeId = null;
+      this.canvas.style.cursor = "default";
+      this.scheduleDraw();
     }
-    if (/\.(h|hpp)$/i.test(node.name)) return "h";
-    if (/\.rc$/i.test(node.name)) return "rc";
-    return "cpp";
   }
 
-  calculateLayout(fileNodes) {
-    const MAX_COLS = 5;
-    const SUB_ROW_GAP = Math.round(24 * 1.3);
-
-    const isSystemNode = (node) => {
-      if (!node || !node.isExternal) return false;
-      if (!/\.(h|hpp)$/i.test(node.name)) return true;
-      const lines = node.displayLines || [];
-      return lines.some((line) => String(line).includes("Стандартна / системна бібліотека"));
+  refreshHover() {
+    if (!this.canvas || !this.pointerClient || this.nodePositions.size === 0) return;
+    const rect = this.canvas.getBoundingClientRect();
+    this.pointerPos = {
+      x: (this.pointerClient.x - rect.left) / this.scale,
+      y: (this.pointerClient.y - rect.top) / this.scale,
     };
+    const foundId = this.findNodeAt(this.pointerPos.x, this.pointerPos.y);
+    if (foundId !== this.hoveredNodeId) {
+      this.hoveredNodeId = foundId;
+      this.canvas.style.cursor = foundId ? "pointer" : "default";
+    }
+    this.scheduleDraw();
+  }
 
-    const sourceNodes = (fileNodes || []).map((n) => ({
-      ...n,
-      includes: [...(n.includes || [])],
+  scheduleDraw() {
+    if (this.frame !== null) return;
+    this.frame = requestAnimationFrame(() => {
+      this.frame = null;
+      this.drawScene();
+    });
+  }
+
+  findNodeAt(x, y) {
+    for (const [id, pos] of this.nodePositions) {
+      const b = pos.bounds;
+      if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return id;
+    }
+    return null;
+  }
+
+  layout(fileNodes) {
+    const wrapper = this.canvas.parentElement;
+    const fullW = wrapper ? wrapper.offsetWidth : 800;
+    const fullH = wrapper ? wrapper.offsetHeight : 500;
+    const metrics = this.createMetrics(fullW);
+    const { bands, items, edges } = this.buildStructure(fileNodes, metrics);
+    bands.forEach((band) => this.bandExtent(band));
+
+    const labelCol = bands.length > 1 ? LAYOUT.labelCol : 0;
+    const half = Math.max(...bands.map((band) => band.half));
+    const contentW = labelCol + half * 2 + LAYOUT.margin * 2;
+    const contentH =
+      LAYOUT.topPad +
+      bands.reduce((sum, band) => sum + band.height, 0) +
+      LAYOUT.rowGap * (bands.length - 1) +
+      LAYOUT.bottomPad;
+
+    const scale = Math.min(1, LAYOUT.maxCanvas / contentW, LAYOUT.maxCanvas / contentH);
+    const pW = contentW * scale;
+    const pH = contentH * scale;
+    const sb = this.scrollbarWidth(wrapper);
+    const vBar = pH > fullH - (pW > fullW ? sb : 0);
+    const availW = fullW - (vBar ? sb : 0);
+    const canvasPW = Math.max(pW, availW);
+    const hBar = canvasPW > availW;
+    const canvasPH = Math.max(pH, fullH - (hBar ? sb : 0));
+
+    this.scale = scale;
+    this.logicalW = canvasPW / scale;
+    this.logicalH = canvasPH / scale;
+    this.canvas.width = Math.round(canvasPW);
+    this.canvas.height = Math.round(canvasPH);
+
+    this.placeBands(bands, labelCol);
+    this.edges = this.routeEdges(edges, items);
+    this.placeLabels();
+  }
+
+  scrollbarWidth(wrapper) {
+    if (!wrapper) return 0;
+    const probe = document.createElement("div");
+    probe.className = wrapper.className;
+    probe.style.cssText =
+      "position:absolute;left:0;top:0;width:60px;height:60px;overflow-y:scroll;visibility:hidden;pointer-events:none";
+    wrapper.appendChild(probe);
+    const width = probe.offsetWidth - probe.clientWidth;
+    probe.remove();
+    return width;
+  }
+
+  createMetrics(viewW) {
+    const scale = Math.min(1, Math.max(0.6, viewW / 1000));
+    return {
+      boxW: Math.max(LAYOUT.boxMinW, Math.round(LAYOUT.boxBaseW * scale)),
+      lineH: Math.max(LAYOUT.lineMin, Math.round(LAYOUT.lineBase * scale)),
+    };
+  }
+
+  partRows(count) {
+    if (count === 0) return 1;
+    return Math.min(count, LAYOUT.maxLines) + (count > LAYOUT.maxLines ? 1 : 0);
+  }
+
+  countArrows(fileNodes) {
+    const incoming = new Map(fileNodes.map((n) => [n.id, n.includes.length]));
+    const outgoing = new Map();
+    for (const node of fileNodes) {
+      for (const id of node.includes) outgoing.set(id, (outgoing.get(id) || 0) + 1);
+    }
+    return new Map(
+      fileNodes.map((n) => [n.id, Math.max(incoming.get(n.id), outgoing.get(n.id) || 0)])
+    );
+  }
+
+  measureNode(node, metrics, arrows) {
+    const { lineH } = metrics;
+    const spread = Math.ceil(((arrows - 1) * LAYOUT.anchorGap) / 0.84);
+    const boxW = Math.max(metrics.boxW, spread);
+    if (node.kind === "library") {
+      const rectH = LAYOUT.titleRow + this.partRows(node.headers.length) * lineH + LAYOUT.partPad * 2;
+      return this.geometry({ rectW: Math.max(boxW, LAYOUT.libMinW), rectH, titleAbove: 0, stack: LAYOUT.stack, lineH });
+    }
+    if (node.kind === "external") {
+      const rectH = LAYOUT.titleRow + LAYOUT.partPad * 2;
+      return this.geometry({ rectW: boxW, rectH, titleAbove: 0, stack: 0, lineH });
+    }
+    const partHeights = node.parts.map(
+      (part) => this.partRows(part.lines.length) * lineH + LAYOUT.partPad * 2
+    );
+    return this.geometry({
+      rectW: boxW,
+      rectH: partHeights.reduce((sum, h) => sum + h, 0),
+      titleAbove: LAYOUT.titleAbove,
+      stack: 0,
+      lineH,
+      partHeights,
+    });
+  }
+
+  geometry({ rectW, rectH, titleAbove, stack, lineH, partHeights = [rectH] }) {
+    return {
+      rectW,
+      rectH,
+      titleAbove,
+      stack,
+      lineH,
+      partHeights,
+      outerW: rectW + stack,
+      outerH: titleAbove + rectH + stack,
+    };
+  }
+
+  buildRows(fileNodes) {
+    const byLevel = new Map();
+    for (const node of fileNodes) {
+      const level = node.level ?? 0;
+      if (!byLevel.has(level)) byLevel.set(level, []);
+      byLevel.get(level).push(node);
+    }
+
+    const levels = [...byLevel.keys()].sort((a, b) => b - a);
+    const rows = [];
+    for (const level of levels) {
+      const sorted = byLevel
+        .get(level)
+        .sort((a, b) => (RANK[a.kind] ?? 0) - (RANK[b.kind] ?? 0) || a.name.localeCompare(b.name));
+      for (let i = 0; i < sorted.length; i += LAYOUT.maxCols) {
+        rows.push({ level, nodes: sorted.slice(i, i + LAYOUT.maxCols) });
+      }
+    }
+    return rows;
+  }
+
+  buildStructure(fileNodes, metrics) {
+    const arrows = this.countArrows(fileNodes);
+    this.geoOf = new Map(
+      fileNodes.map((n) => [n.id, this.measureNode(n, metrics, arrows.get(n.id))])
+    );
+    const items = new Map();
+    const bands = this.buildRows(fileNodes).map((row, index) => ({
+      index,
+      items: row.nodes.map((node) => {
+        const item = {
+          id: node.id,
+          kind: "node",
+          node,
+          band: index,
+          width: this.geoOf.get(node.id).outerW,
+          x: 0,
+          cx: 0,
+        };
+        items.set(item.id, item);
+        return item;
+      }),
     }));
 
-    const systemNodes = sourceNodes.filter(isSystemNode);
-    const otherNodes = sourceNodes.filter((n) => !isSystemNode(n));
+    const bandOf = new Map();
+    for (const band of bands) {
+      for (const item of band.items) bandOf.set(item.id, band.index);
+    }
 
-    const idMap = new Map();
-    for (const n of systemNodes) idMap.set(n.id, "ext:stdlib-group");
-
-    const groupedNodes = otherNodes.map((n) => {
-      const copy = { ...n };
-      const newIncludes = [];
-      const seen = new Set();
-      for (const inc of n.includes || []) {
-        const mapped = idMap.get(inc) || inc;
-        if (!seen.has(mapped)) {
-          seen.add(mapped);
-          newIncludes.push(mapped);
-        }
+    const edges = [];
+    for (const node of fileNodes) {
+      for (const childId of node.includes) {
+        if (childId === node.id || !bandOf.has(childId)) continue;
+        edges.push(this.makeEdge(node.id, childId, bandOf, bands, items, edges.length));
       }
-      copy.includes = newIncludes;
-      return copy;
-    });
+    }
 
-    if (systemNodes.length > 0) {
-      groupedNodes.push({
-        id: "ext:stdlib-group",
-        name: `Стандартні бібліотеки (${systemNodes.length})`,
-        path: "stdlib",
-        rawIncludes: [],
-        displayLines: systemNodes.map((n) => `#include <${n.name}>`),
-        includes: [],
-        level: 0,
-        isExternal: true,
+    this.orderBands(bands, this.upperNeighbors(edges, items));
+    return { bands, items, edges };
+  }
+
+  makeEdge(parentId, childId, bandOf, bands, items, index) {
+    const bp = bandOf.get(parentId);
+    const bc = bandOf.get(childId);
+    const step = Math.sign(bp - bc);
+    const stops = [childId];
+    for (let k = bc + step; step !== 0 && k !== bp; k += step) {
+      const id = `dummy:${index}:${k}`;
+      const item = { id, kind: "dummy", band: k, width: LAYOUT.dummyW, x: 0, cx: 0 };
+      items.set(id, item);
+      bands[k].items.push(item);
+      stops.push(id);
+    }
+    stops.push(parentId);
+    const mode = step === 0 ? "loop" : step < 0 ? "normal" : "reversed";
+    return { index, parentId, childId, stops, mode };
+  }
+
+  upperNeighbors(edges, items) {
+    const upAdj = new Map();
+    for (const edge of edges) {
+      for (let i = 0; i < edge.stops.length - 1; i += 1) {
+        const a = items.get(edge.stops[i]);
+        const b = items.get(edge.stops[i + 1]);
+        if (Math.abs(a.band - b.band) !== 1) continue;
+        const upper = a.band < b.band ? a : b;
+        const lower = upper === a ? b : a;
+        if (!upAdj.has(lower.id)) upAdj.set(lower.id, []);
+        upAdj.get(lower.id).push(upper.id);
+      }
+    }
+    return upAdj;
+  }
+
+  orderBands(bands, upAdj) {
+    bands.forEach((band) => band.items.forEach((item, i) => {
+      item.order = i;
+    }));
+    for (let k = 1; k < bands.length; k += 1) {
+      const prevPos = new Map(bands[k - 1].items.map((item, i) => [item.id, i]));
+      const band = bands[k];
+      band.items.forEach((item) => {
+        item.weight = this.barycenter(item, upAdj, prevPos);
       });
+      band.items.sort((a, b) => a.weight - b.weight || a.order - b.order);
     }
+  }
 
-    const levels = new Map();
-    for (const node of groupedNodes) {
-      const lvl = node.level ?? 0;
-      if (!levels.has(lvl)) levels.set(lvl, []);
-      levels.get(lvl).push(node);
-    }
+  barycenter(item, upAdj, prevPos) {
+    const positions = (upAdj.get(item.id) || [])
+      .filter((id) => prevPos.has(id))
+      .map((id) => prevPos.get(id));
+    if (positions.length === 0) return 1e9 + item.order;
+    return positions.reduce((sum, p) => sum + p, 0) / positions.length;
+  }
 
-    const sortedLevels = [...levels.keys()].sort((a, b) => b - a);
+  bandExtent(band) {
+    const { items } = band;
+    const first = items.findIndex((item) => item.kind === "node");
+    let last = items.length - 1;
+    while (last > first && items[last].kind !== "node") last -= 1;
 
-    const orderIndex = new Map();
-    sortedLevels.forEach((lvl, rowIdx) => {
-      const row = levels.get(lvl);
-      if (rowIdx === 0) {
-        row.sort((a, b) =>
-          a.isExternal === b.isExternal
-            ? a.name.localeCompare(b.name)
-            : a.isExternal
-            ? 1
-            : -1
-        );
-      } else {
-        const prevRow = levels.get(sortedLevels[rowIdx - 1]);
-        prevRow.forEach((n, idx) => orderIndex.set(n.id || n.name, idx));
+    const gap = LAYOUT.gapX;
+    const leftW = items.slice(0, first).reduce((sum, item) => sum + item.width + gap, 0);
+    const rightW = items.slice(last + 1).reduce((sum, item) => sum + item.width + gap, 0);
+    const blockW =
+      items.slice(first, last + 1).reduce((sum, item) => sum + item.width, 0) + gap * (last - first);
+    const nodeHeights = items
+      .filter((item) => item.kind === "node")
+      .map((item) => this.geoOf.get(item.id).outerH);
 
-        row.sort((a, b) => {
-          if (a.isExternal !== b.isExternal) return a.isExternal ? 1 : -1;
-          const getWeight = (node) => {
-            const parents = prevRow.filter((p) =>
-              (p.includes || []).includes(node.id || node.name)
-            );
-            if (parents.length === 0) return 9999;
-            return (
-              parents.reduce(
-                (sum, p) => sum + (orderIndex.get(p.id || p.name) ?? 0),
-                0
-              ) / parents.length
-            );
-          };
-          return getWeight(a) - getWeight(b);
-        });
-      }
-    });
+    band.leftW = leftW;
+    band.blockW = blockW;
+    band.half = blockW / 2 + Math.max(leftW, rightW);
+    band.height = Math.max(...nodeHeights);
+  }
 
-    const wrapper = this.canvas.parentElement;
-    const viewW = wrapper ? wrapper.clientWidth : 0;
-    const viewH = wrapper ? wrapper.clientHeight : 0;
-
-    const scaleX = Math.min(1, Math.max(0.55, viewW / 1100));
-    const scaleY = Math.min(1, Math.max(0.5, viewH / 800));
-    const boxScale = Math.min(1, Math.max(0.5, viewW / 1000));
-
-    const boxW = Math.max(150, Math.round(220 * boxScale));
-    const headerH = Math.max(24, Math.round(30 * Math.max(0.75, boxScale)));
-    const lineH = Math.max(12, Math.round(14 * Math.max(0.75, boxScale)));
-    const maxVisibleLines = 5;
-    const gapX = Math.max(32, Math.round(60 * scaleX));
-    const baseGapY = 84;
-    const topPadding = 48;
-    const bottomPadding = 110;
-
-    const bands = [];
-    for (const lvl of sortedLevels) {
-      const rowNodes = levels.get(lvl);
-      for (let i = 0; i < rowNodes.length; i += MAX_COLS) {
-        const chunk = rowNodes.slice(i, i + MAX_COLS);
-        const maxLines = Math.max(
-          1,
-          ...chunk.map((n) =>
-            Math.min((n.displayLines || []).length || 1, maxVisibleLines + 1)
-          )
-        );
-        const height = headerH + maxLines * lineH + 22;
-        bands.push({ level: lvl, nodes: chunk, height });
-      }
-    }
-
-    const maxFilesInLevel = Math.max(1, ...[...levels.values()].map((l) => l.length));
-    const gapY = Math.round((baseGapY + Math.max(0, maxFilesInLevel - 3) * 8) * scaleY * 1.3);
-
-    let totalBoxesHeight = 0;
-    bands.forEach((band, idx) => {
-      totalBoxesHeight += band.height;
-      if (idx < bands.length - 1) {
-        const next = bands[idx + 1];
-        totalBoxesHeight += next.level === band.level ? SUB_ROW_GAP : gapY;
-      }
-    });
-
-    const maxNodesInBand = Math.max(1, ...bands.map((b) => b.nodes.length));
-    const canvasW = Math.max(viewW, 800, maxNodesInBand * (boxW + gapX) - gapX + 80);
-    const canvasH = Math.max(viewH, 500, totalBoxesHeight + topPadding + bottomPadding);
-
-    this.canvas.width = canvasW;
-    this.canvas.height = canvasH;
-
+  placeBands(bands, labelCol) {
+    const center = labelCol + (this.logicalW - labelCol) / 2;
     this.nodePositions.clear();
-    let currentY = topPadding;
+    this.rowBands = [];
+    let y = LAYOUT.topPad;
 
-    bands.forEach((band, idx) => {
-      const nodesInRow = band.nodes;
-      const boxH = band.height;
-      const rowWidth = nodesInRow.length * boxW + (nodesInRow.length - 1) * gapX;
-      const startX = (canvasW - rowWidth) / 2;
-
-      nodesInRow.forEach((node, colIndex) => {
-        const x = startX + colIndex * (boxW + gapX);
-        this.nodePositions.set(node.id || node.name, {
-          x,
-          y: currentY,
-          w: boxW,
-          h: boxH,
-          headerH,
-          lineH,
-          maxVisibleLines,
-          node,
-        });
-      });
-
-      currentY += boxH;
-      if (idx < bands.length - 1) {
-        const next = bands[idx + 1];
-        currentY += next.level === band.level ? SUB_ROW_GAP : gapY;
+    for (const band of bands) {
+      let x = center - band.blockW / 2 - band.leftW;
+      band.top = y;
+      for (const item of band.items) {
+        item.x = x;
+        if (item.kind === "dummy") {
+          item.cx = x + item.width / 2;
+        } else {
+          this.setNodePosition(item, band, y);
+        }
+        x += item.width + LAYOUT.gapX;
       }
+      this.rowBands.push({ top: y, height: band.height });
+      y += band.height + LAYOUT.rowGap;
+    }
+  }
+
+  setNodePosition(item, band, y) {
+    const geo = this.geoOf.get(item.id);
+    this.nodePositions.set(item.id, {
+      node: item.node,
+      row: band.index,
+      geo,
+      bounds: { x: item.x, y, w: geo.outerW, h: geo.outerH },
+      rectX: item.x + geo.stack,
+      rectY: y + geo.titleAbove + geo.stack,
+      rectW: geo.rectW,
+      rectH: geo.rectH,
     });
+  }
+
+  routeEdges(edges, items) {
+    const anchors = this.computeAnchors(edges, items);
+    this.dependents = new Map();
+    const routed = [];
+    for (const edge of edges) {
+      const points = this.curve(this.dedupe(this.routeEdge(edge, anchors, items)));
+      if (points.length < 2) continue;
+      routed.push({ parentId: edge.parentId, childId: edge.childId, points });
+      if (!this.dependents.has(edge.childId)) this.dependents.set(edge.childId, []);
+      this.dependents.get(edge.childId).push(edge.parentId);
+    }
+    return routed;
+  }
+
+  endSides(mode) {
+    if (mode === "loop") return { start: "bottom", end: "bottom" };
+    if (mode === "normal") return { start: "top", end: "bottom" };
+    return { start: "bottom", end: "top" };
+  }
+
+  itemCenter(item) {
+    return item.kind === "dummy" ? item.cx : item.x + item.width / 2;
+  }
+
+  computeAnchors(edges, items) {
+    const groups = new Map();
+    const add = (key, id, neighbor) => {
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push({ id, neighbor });
+    };
+
+    for (const edge of edges) {
+      const sides = this.endSides(edge.mode);
+      const first = items.get(edge.stops[1]);
+      const last = items.get(edge.stops[edge.stops.length - 2]);
+      add(`${edge.childId}|${sides.start}`, `${edge.index}:start`, this.itemCenter(first));
+      add(`${edge.parentId}|${sides.end}`, `${edge.index}:end`, this.itemCenter(last));
+    }
+
+    const anchors = new Map();
+    for (const list of groups.values()) {
+      list.sort((a, b) => a.neighbor - b.neighbor);
+      list.forEach((entry, i) => anchors.set(entry.id, this.spreadRatio(i, list.length)));
+    }
+    return anchors;
+  }
+
+  spreadRatio(index, total) {
+    if (total <= 1) return 0.5;
+    return 0.08 + (0.84 * index) / (total - 1);
+  }
+
+  dedupe(points) {
+    return points.filter(
+      (p, i) => i === 0 || p.x !== points[i - 1].x || p.y !== points[i - 1].y
+    );
+  }
+
+  curve(points) {
+    const result = points.slice(0, 1);
+    for (let i = 1; i < points.length; i += 1) {
+      const a = points[i - 1];
+      const b = points[i];
+      const steps = a.x === b.x || a.y === b.y ? 1 : 24;
+      for (let step = 1; step <= steps; step += 1) {
+        const t = step / steps;
+        const across = t * t * (3 - 2 * t);
+        const along = 1.5 * t * (1 - t) + t * t * t;
+        result.push({ x: a.x + (b.x - a.x) * across, y: a.y + (b.y - a.y) * along });
+      }
+    }
+    return result;
+  }
+
+  routeEdge(edge, anchors, items) {
+    const parent = this.nodePositions.get(edge.parentId);
+    const child = this.nodePositions.get(edge.childId);
+    const sx = child.rectX + child.rectW * anchors.get(`${edge.index}:start`);
+    const ex = parent.rectX + parent.rectW * anchors.get(`${edge.index}:end`);
+    const dummies = edge.stops.slice(1, -1).map((id) => items.get(id));
+
+    if (edge.mode === "loop") return this.loopRoute(child, parent, sx, ex);
+    if (edge.mode === "normal") return this.downRoute(child, parent, sx, ex, dummies);
+    return this.upRoute(child, parent, sx, ex, dummies);
+  }
+
+  downRoute(child, parent, sx, ex, dummies) {
+    const points = [
+      { x: sx, y: child.rectY },
+      { x: sx, y: child.bounds.y },
+    ];
+    for (const d of dummies) {
+      const band = this.rowBands[d.band];
+      points.push({ x: d.cx, y: band.top + band.height }, { x: d.cx, y: band.top });
+    }
+    const parentBand = this.rowBands[parent.row];
+    points.push(
+      { x: ex, y: parentBand.top + parentBand.height },
+      { x: ex, y: parent.rectY + parent.rectH + 2 }
+    );
+    return points;
+  }
+
+  upRoute(child, parent, sx, ex, dummies) {
+    const points = [
+      { x: sx, y: child.rectY + child.rectH },
+      { x: sx, y: child.bounds.y + child.bounds.h },
+    ];
+    for (const d of dummies) {
+      const band = this.rowBands[d.band];
+      points.push({ x: d.cx, y: band.top }, { x: d.cx, y: band.top + band.height });
+    }
+    points.push(
+      { x: ex, y: this.rowBands[parent.row].top },
+      { x: ex, y: parent.rectY - 2 }
+    );
+    return points;
+  }
+
+  loopRoute(child, parent, sx, ex) {
+    const childBottom = child.rectY + child.rectH;
+    const parentBottom = parent.rectY + parent.rectH;
+    const low = Math.max(childBottom, parentBottom) + LAYOUT.loopDepth;
+    return [
+      { x: sx, y: childBottom + 2 },
+      { x: sx, y: low },
+      { x: ex, y: low },
+      { x: ex, y: parentBottom + 2 },
+    ];
+  }
+
+  placeLabels() {
+    this.ctx.save();
+    this.ctx.font = FONT_LABEL;
+    const w = Math.ceil(this.ctx.measureText(LABEL_TEXT).width) + LABEL_PAD_X * 2;
+    this.ctx.restore();
+
+    const blockers = [...this.nodePositions.values()].map((pos) => pos.bounds);
+    const placed = [];
+    this.labels = this.edges.map((edge) => {
+      const box = this.bestLabelBox(edge.points, w, blockers, placed);
+      placed.push(box);
+      return { box, parentId: edge.parentId, childId: edge.childId };
+    });
+  }
+
+  bestLabelBox(points, w, blockers, placed) {
+    let best = null;
+    let bestCost = Infinity;
+    for (const fraction of LABEL_FRACTIONS) {
+      const p = this.pointAt(points, fraction);
+      const box = this.clampBox({ x: p.x - w / 2, y: p.y - LABEL_H / 2, w, h: LABEL_H });
+      const cost = this.overlapCost(box, blockers, placed);
+      if (cost < bestCost) {
+        best = box;
+        bestCost = cost;
+      }
+      if (cost === 0) break;
+    }
+    return best;
+  }
+
+  clampBox(box) {
+    return {
+      ...box,
+      x: Math.min(Math.max(box.x, 0), this.logicalW - box.w),
+      y: Math.min(Math.max(box.y, 0), this.logicalH - box.h),
+    };
+  }
+
+  overlapCost(box, blockers, placed) {
+    let cost = 0;
+    for (const o of blockers) cost += this.overlapArea(box, o, 2);
+    for (const o of placed) cost += this.overlapArea(box, o, 3);
+    return cost;
+  }
+
+  overlapArea(a, b, pad) {
+    const w = Math.min(a.x + a.w, b.x + b.w + pad) - Math.max(a.x, b.x - pad);
+    const h = Math.min(a.y + a.h, b.y + b.h + pad) - Math.max(a.y, b.y - pad);
+    return w > 0 && h > 0 ? w * h : 0;
+  }
+
+  pointAt(points, fraction) {
+    const lengths = [];
+    let total = 0;
+    for (let i = 1; i < points.length; i += 1) {
+      const len = Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
+      lengths.push(len);
+      total += len;
+    }
+
+    let target = total * fraction;
+    for (let i = 0; i < lengths.length; i += 1) {
+      if (target <= lengths[i] || i === lengths.length - 1) {
+        const ratio = lengths[i] === 0 ? 0 : Math.min(1, target / lengths[i]);
+        const a = points[i];
+        const b = points[i + 1];
+        return { x: a.x + (b.x - a.x) * ratio, y: a.y + (b.y - a.y) * ratio };
+      }
+      target -= lengths[i];
+    }
+    return points[0];
+  }
+
+  computeFocus() {
+    const hovered = this.hoveredNodeId;
+    if (hovered === null || !this.nodePositions.has(hovered)) return null;
+    const down = this.collectReachable(hovered, (id) => this.nodePositions.get(id).node.includes);
+    const up = this.collectReachable(hovered, (id) => this.dependents.get(id) || []);
+    return { hovered, down, up };
+  }
+
+  collectReachable(start, nextOf) {
+    const seen = new Set();
+    const queue = [start];
+    while (queue.length > 0) {
+      const current = queue.shift();
+      for (const next of nextOf(current)) {
+        if (next === start || seen.has(next)) continue;
+        seen.add(next);
+        queue.push(next);
+      }
+    }
+    return seen;
+  }
+
+  isEdgeHighlighted(focus, edge) {
+    const { hovered, down, up } = focus;
+    const p = edge.parentId;
+    const c = edge.childId;
+    return (up.has(p) && (up.has(c) || c === hovered)) || ((p === hovered || down.has(p)) && down.has(c));
+  }
+
+  isNodeActive(focus, id) {
+    return id === focus.hovered || focus.down.has(id) || focus.up.has(id);
   }
 
   drawScene() {
     if (!this.canvas || !this.ctx) return;
     const ctx = this.ctx;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
 
-    const interactionId = this.hoveredNodeId;
-    const hasInteraction = interactionId !== null;
-    const hasActive = hasInteraction;
-    const hasHover = this.hoveredNodeId !== null;
-    const activeNodes = new Set();
-    const activeEdges = new Set();
-
-    if (hasInteraction) {
-      activeNodes.add(interactionId);
-
-      const collectDependenciesDown = (nodeId) => {
-        const pos = this.nodePositions.get(nodeId);
-        if (!pos) return;
-        for (const childId of pos.node.includes || []) {
-          activeEdges.add(`${nodeId}->${childId}`);
-          if (!activeNodes.has(childId)) {
-            activeNodes.add(childId);
-            collectDependenciesDown(childId);
-          }
-        }
-      };
-
-      const collectDependentsUp = (targetId) => {
-        for (const [parentId, pos] of this.nodePositions.entries()) {
-          if ((pos.node.includes || []).includes(targetId)) {
-            activeEdges.add(`${parentId}->${targetId}`);
-            if (!activeNodes.has(parentId)) {
-              activeNodes.add(parentId);
-              collectDependentsUp(parentId);
-            }
-          }
-        }
-      };
-
-      collectDependenciesDown(interactionId);
-      collectDependentsUp(interactionId);
+    const focus = this.computeFocus();
+    this.drawRowLabels(ctx);
+    for (const edge of this.edges) {
+      const highlighted = focus !== null && this.isEdgeHighlighted(focus, edge);
+      this.drawEdge(ctx, edge, highlighted, focus !== null);
     }
-
-    const allEdges = [];
-    for (const [parentId, parentPos] of this.nodePositions.entries()) {
-      for (const childId of parentPos.node.includes || []) {
-        const childPos = this.nodePositions.get(childId);
-        if (!childPos) continue;
-        const isHighlighted = hasActive && activeEdges.has(`${parentId}->${childId}`);
-        allEdges.push({ parentPos, childPos, isHighlighted, childId, parentId });
-      }
+    for (const [id, pos] of this.nodePositions) {
+      const dimmed = focus !== null && !this.isNodeActive(focus, id);
+      this.drawNode(ctx, pos, dimmed, id === this.hoveredNodeId);
     }
+    this.drawEdgeLabels(ctx, focus);
+    this.drawHoverTooltip(ctx);
+  }
 
-    const byChild = new Map();
-    for (const edge of allEdges) {
-      if (!byChild.has(edge.childId)) byChild.set(edge.childId, []);
-      byChild.get(edge.childId).push(edge);
-    }
-    for (const list of byChild.values()) {
-      list.sort((a, b) => a.parentPos.x - b.parentPos.x);
-      list.forEach((edge, idx) => {
-        edge.outIndex = idx;
-        edge.outTotal = list.length;
-      });
-    }
-
-    const byParent = new Map();
-    for (const edge of allEdges) {
-      if (!byParent.has(edge.parentId)) byParent.set(edge.parentId, []);
-      byParent.get(edge.parentId).push(edge);
-    }
-    for (const list of byParent.values()) {
-      list.sort((a, b) => a.childPos.x - b.childPos.x);
-      list.forEach((edge, idx) => {
-        edge.inIndex = idx;
-        edge.inTotal = list.length;
-      });
-    }
-
-    const normalEdges = allEdges.filter((e) => !e.isHighlighted);
-    const highlightedEdges = allEdges.filter((e) => e.isHighlighted);
-
-    for (const edge of normalEdges) {
-      this.drawEdge(ctx, edge, false, hasActive, false);
-    }
-
-    const highlightedId = hasInteraction ? interactionId : null;
-    for (const [id, pos] of this.nodePositions.entries()) {
-      const dimmedNode = hasActive && !activeNodes.has(id);
-      const highlightedNode = hasActive && id === highlightedId;
-      this.drawNode(ctx, pos, dimmedNode, highlightedNode);
-    }
-
-    for (const edge of highlightedEdges) {
-      this.drawEdge(ctx, edge, true, hasActive, false);
-    }
-
-    const drawnLabels = [];
-    for (const edge of highlightedEdges) {
-      this.drawEdge(ctx, edge, true, hasActive, true, drawnLabels);
-    }
-
-    if (hasHover) {
-      const pos = this.nodePositions.get(this.hoveredNodeId);
-      if (pos && (pos.node.displayLines || []).length > pos.maxVisibleLines) {
-        const hidden = (pos.node.displayLines || []).slice(pos.maxVisibleLines);
-        this.drawTooltip(ctx, pos.node, hidden);
-      }
+  drawEdgeLabels(ctx, focus) {
+    const marked = this.labels.map((label) => ({
+      label,
+      highlighted: focus !== null && this.isEdgeHighlighted(focus, label),
+    }));
+    marked.sort((a, b) => Number(a.highlighted) - Number(b.highlighted));
+    for (const { label, highlighted } of marked) {
+      this.drawEdgeLabel(ctx, label.box, highlighted, focus !== null);
     }
   }
 
-  getSpreadRatio(index, total) {
-    if (total <= 1) return 0.5;
-    return 0.14 + (0.72 * index) / (total - 1);
+  drawRowLabels(ctx) {
+    if (this.rowBands.length < 2) return;
+    const first = this.rowBands[0];
+    const last = this.rowBands[this.rowBands.length - 1];
+    ctx.save();
+    ctx.font = FONT_LABEL;
+    ctx.fillStyle = this.theme.textMuted;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText("Верхній рівень", LAYOUT.margin, first.top + first.height / 2);
+    ctx.fillText("Нижній рівень", LAYOUT.margin, last.top + last.height / 2);
+    ctx.restore();
   }
 
-  drawEdge(ctx, edge, isHighlighted, hasActive, onlyLabel = false, drawnLabels = []) {
-    const {
-      childPos,
-      parentPos,
-      outIndex = 0,
-      outTotal = 1,
-      inIndex = 0,
-      inTotal = 1,
-    } = edge;
+  drawEdge(ctx, edge, highlighted, hasFocus) {
     const t = this.theme;
-    const sameRow = Math.abs(parentPos.y - childPos.y) < 10;
+    let style = { color: t.edgeArrow, width: 2.6, head: 12 };
+    if (highlighted) style = { color: t.edgeHighlight, width: 3.8, head: 15 };
+    else if (hasFocus) style = { color: t.edgeArrowDimmed, width: 1.6, head: 11 };
 
-    let startX, startY, endX, endY;
-    if (sameRow) {
-      startX = childPos.x + childPos.w * this.getSpreadRatio(outIndex, outTotal);
-      startY = childPos.y + childPos.h;
-      endX = parentPos.x + parentPos.w * this.getSpreadRatio(inIndex, inTotal);
-      endY = parentPos.y + parentPos.h;
-    } else {
-      startX = childPos.x + childPos.w * this.getSpreadRatio(outIndex, outTotal);
-      startY = childPos.y;
-      endX = parentPos.x + parentPos.w * this.getSpreadRatio(inIndex, inTotal);
-      endY = parentPos.y + parentPos.h + 2;
-    }
-
-    const headLen = isHighlighted ? 12 : 8;
-    const distY = Math.abs(startY - endY);
-    const handleOffset = sameRow
-      ? 40
-      : Math.min(80, Math.max(18, distY * 0.4));
-    const cp1x = startX;
-    const cp1y = sameRow ? startY + handleOffset : startY - handleOffset;
-    const cp2x = endX;
-    const cp2y = sameRow ? endY + handleOffset : endY + handleOffset;
-    const angle = -Math.PI / 2;
+    const last = edge.points[edge.points.length - 1];
+    const pts = edge.points.filter(
+      (p, i) => i === 0 || p === last || Math.hypot(p.x - last.x, p.y - last.y) > style.head
+    );
+    const prev = pts[pts.length - 2];
+    const angle = Math.atan2(last.y - prev.y, last.x - prev.x);
+    const baseX = last.x - Math.cos(angle) * style.head * 0.8;
+    const baseY = last.y - Math.sin(angle) * style.head * 0.8;
 
     ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length - 1; i += 1) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.lineTo(baseX, baseY);
+    ctx.strokeStyle = style.color;
+    ctx.lineWidth = style.width;
+    ctx.stroke();
+    this.drawArrowHead(ctx, last, angle, style.head, style.color);
+    ctx.restore();
+  }
 
-    if (onlyLabel) {
-      if (!isHighlighted) {
-        ctx.restore();
-        return;
+  drawArrowHead(ctx, tip, angle, size, color) {
+    ctx.beginPath();
+    ctx.moveTo(tip.x, tip.y);
+    ctx.lineTo(
+      tip.x - size * Math.cos(angle - Math.PI / 6),
+      tip.y - size * Math.sin(angle - Math.PI / 6)
+    );
+    ctx.lineTo(
+      tip.x - size * Math.cos(angle + Math.PI / 6),
+      tip.y - size * Math.sin(angle + Math.PI / 6)
+    );
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+
+  drawEdgeLabel(ctx, box, highlighted, hasFocus) {
+    const t = this.theme;
+    ctx.save();
+    if (hasFocus && !highlighted) ctx.globalAlpha = 0.35;
+    this.roundRectPath(ctx, box.x, box.y, box.w, box.h, 4);
+    ctx.fillStyle = t.edgeLabelBg;
+    ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = t.edgeLabelBorder;
+    ctx.stroke();
+
+    ctx.font = FONT_LABEL;
+    ctx.fillStyle = highlighted ? t.edgeHighlight : t.textMuted;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(LABEL_TEXT, box.x + box.w / 2, box.y + box.h / 2);
+    ctx.restore();
+  }
+
+  drawNode(ctx, pos, dimmed, hovered) {
+    ctx.save();
+    if (dimmed) ctx.globalAlpha = 0.25;
+    if (pos.node.kind === "library") this.drawLibrary(ctx, pos, hovered);
+    else if (pos.node.kind === "external") this.drawExternal(ctx, pos, hovered);
+    else this.drawModule(ctx, pos, hovered);
+    ctx.restore();
+  }
+
+  partBlocks(pos) {
+    let top = pos.rectY;
+    return pos.node.parts.map((part, i) => {
+      const height = pos.geo.partHeights[i];
+      const block = { label: part.label, lines: part.lines, top, height };
+      top += height;
+      return block;
+    });
+  }
+
+  drawModule(ctx, pos, hovered) {
+    const t = this.theme;
+    const { node, rectX, rectY, rectW, rectH, geo } = pos;
+    const blocks = this.partBlocks(pos);
+
+    this.drawText(ctx, node.name, {
+      x: rectX + rectW / 2,
+      y: rectY - LAYOUT.titleAbove / 2,
+      maxW: rectW,
+      font: FONT_TITLE,
+      color: t.textLight,
+      align: "center",
+      baseline: "middle",
+    });
+
+    ctx.save();
+    this.roundRectPath(ctx, rectX, rectY, rectW, rectH, 8);
+    ctx.clip();
+    blocks.forEach((block, i) => {
+      ctx.fillStyle = this.partFill(block.label, hovered);
+      ctx.fillRect(rectX, block.top, rectW, block.height);
+      if (i > 0) this.strokeLine(ctx, rectX, block.top, rectX + rectW, block.top, t.edgeColor, 1);
+    });
+    ctx.restore();
+
+    this.roundRectPath(ctx, rectX, rectY, rectW, rectH, 8);
+    ctx.lineWidth = node.isMain ? 3.2 : hovered ? 2.4 : 1.5;
+    ctx.strokeStyle = node.isMain || hovered ? t.edgeHighlight : this.moduleBorder(node);
+    ctx.stroke();
+
+    for (const block of blocks) {
+      this.drawPartLines(ctx, block.lines, {
+        x: rectX + 10,
+        y: block.top + LAYOUT.partPad,
+        w: rectW,
+        lineH: geo.lineH,
+        color: t.textLight,
+        empty: EMPTY_PART_TEXT,
+      });
+    }
+  }
+
+  strokeLine(ctx, x1, y1, x2, y2, color, width) {
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.stroke();
+  }
+
+  moduleBorder(node) {
+    const t = this.theme;
+    if (node.kind === "rc") return t.rcBorder;
+    const onlyHeader = node.parts.length === 1 && node.parts[0].label === "h";
+    return onlyHeader ? t.hBorder : t.cppBorder;
+  }
+
+  partFill(label, hovered) {
+    const t = this.theme;
+    if (label === "rc") return hovered ? t.rcBgHover : t.rcBg;
+    if (label === "h") return hovered ? t.hBgHover : t.hBg;
+    return hovered ? t.cppBgHover : t.cppBg;
+  }
+
+  drawLibrary(ctx, pos, hovered) {
+    const t = this.theme;
+    const { node, bounds, rectX, rectY, rectW, rectH, geo } = pos;
+
+    [0, geo.stack / 2, geo.stack].forEach((offset, i, all) => {
+      const isFront = i === all.length - 1;
+      this.roundRectPath(ctx, bounds.x + offset, bounds.y + offset, rectW, rectH, 8);
+      ctx.fillStyle = t.stdBg;
+      ctx.fill();
+      ctx.lineWidth = isFront && hovered ? 2.4 : 1.2;
+      ctx.strokeStyle = isFront && hovered ? t.edgeHighlight : t.stdBorder;
+      ctx.stroke();
+    });
+
+    this.drawText(ctx, node.name, {
+      x: rectX + 10,
+      y: rectY + LAYOUT.partPad + LAYOUT.titleRow / 2,
+      maxW: rectW - 20,
+      font: FONT_TITLE,
+      color: t.textLight,
+      align: "left",
+      baseline: "middle",
+    });
+
+    this.drawPartLines(ctx, node.headers, {
+      x: rectX + 10,
+      y: rectY + LAYOUT.partPad + LAYOUT.titleRow,
+      w: rectW,
+      lineH: geo.lineH,
+      color: t.textMuted,
+      empty: "",
+    });
+  }
+
+  drawExternal(ctx, pos, hovered) {
+    const t = this.theme;
+    const { node, rectX, rectY, rectW, rectH } = pos;
+
+    this.roundRectPath(ctx, rectX, rectY, rectW, rectH, 8);
+    ctx.fillStyle = t.extBg;
+    ctx.fill();
+    ctx.setLineDash([6, 4]);
+    ctx.lineWidth = hovered ? 2.4 : 1.5;
+    ctx.strokeStyle = hovered ? t.edgeHighlight : t.extBorder;
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    this.drawText(ctx, node.name, {
+      x: rectX + rectW / 2,
+      y: rectY + rectH / 2,
+      maxW: rectW - 20,
+      font: FONT_TITLE,
+      color: t.textLight,
+      align: "center",
+      baseline: "middle",
+    });
+  }
+
+  drawPartLines(ctx, lines, opts) {
+    const { x, y, w, lineH, color, empty } = opts;
+    ctx.save();
+    ctx.font = FONT_BODY;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+
+    if (lines.length === 0) {
+      if (empty) {
+        ctx.fillStyle = this.theme.textMuted;
+        ctx.fillText(empty, x, y);
       }
-
-      const labelW = 58;
-      const labelH = 18;
-      const candidates = sameRow ? [0.5] : [0.84, 0.7, 0.56, 0.42, 0.28];
-      let chosenX = null;
-      let chosenY = null;
-
-      for (const tPos of candidates) {
-        const invT = 1 - tPos;
-        const lx =
-          invT ** 3 * startX +
-          3 * invT ** 2 * tPos * cp1x +
-          3 * invT * tPos ** 2 * cp2x +
-          tPos ** 3 * endX;
-        const ly =
-          invT ** 3 * startY +
-          3 * invT ** 2 * tPos * cp1y +
-          3 * invT * tPos ** 2 * cp2y +
-          tPos ** 3 * endY;
-
-        const overlaps = drawnLabels.some(
-          (box) =>
-            Math.abs(box.x - lx) < labelW + 6 &&
-            Math.abs(box.y - ly) < labelH + 4
-        );
-
-        if (!overlaps) {
-          chosenX = lx;
-          chosenY = ly;
-          break;
-        }
-      }
-
-      if (chosenX !== null) {
-        drawnLabels.push({ x: chosenX, y: chosenY });
-
-        this.roundRectPath(
-          ctx,
-          chosenX - labelW / 2,
-          chosenY - labelH / 2,
-          labelW,
-          labelH,
-          4
-        );
-        ctx.fillStyle = t.edgeLabelBg;
-        ctx.fill();
-        ctx.lineWidth = 1;
-        ctx.strokeStyle = t.edgeLabelBorder;
-        ctx.stroke();
-
-        ctx.fillStyle = t.edgeHighlight;
-        ctx.font = "600 12px system-ui, sans-serif";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText("#include", chosenX, chosenY);
-      }
-
       ctx.restore();
       return;
     }
 
-    const arrowHeight = headLen * Math.cos(Math.PI / 6);
-    const lineEndX = endX - arrowHeight * Math.cos(angle);
-    const lineEndY = endY - arrowHeight * Math.sin(angle);
-
-    ctx.beginPath();
-    ctx.moveTo(startX, startY);
-    ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, lineEndX, lineEndY);
-
-    let strokeColor;
-    let lineWidth;
-    if (isHighlighted) {
-      strokeColor = t.edgeHighlight;
-      lineWidth = 2.4;
-    } else if (hasActive) {
-      strokeColor = t.edgeArrowDimmed;
-      lineWidth = 1;
-    } else {
-      strokeColor = t.edgeArrow;
-      lineWidth = 1.6;
-    }
-    ctx.strokeStyle = strokeColor;
-    ctx.lineWidth = lineWidth;
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.moveTo(endX, endY);
-    ctx.lineTo(
-      endX - headLen * Math.cos(angle - Math.PI / 6),
-      endY - headLen * Math.sin(angle - Math.PI / 6)
-    );
-    ctx.lineTo(
-      endX - headLen * Math.cos(angle + Math.PI / 6),
-      endY - headLen * Math.sin(angle + Math.PI / 6)
-    );
-    ctx.closePath();
-    ctx.fillStyle = isHighlighted
-      ? t.edgeHighlight
-      : hasActive
-      ? t.edgeArrowDimmed
-      : t.edgeArrow;
-    ctx.fill();
-
-    ctx.restore();
-  }
-
-  drawNode(ctx, pos, dimmed, highlighted) {
-    const { x, y, w, h, headerH, lineH, maxVisibleLines, node } = pos;
-    const kind = this.getNodeKind(node);
-
-    ctx.save();
-    if (dimmed) ctx.globalAlpha = 0.25;
-
-    const t = this.theme;
-    let bg = t.extBg;
-    let border = t.extBorder;
-    let text = t.textLight;
-
-    if (kind === "cpp") {
-      bg = highlighted ? t.cppBgHover : t.cppBg;
-      border = t.cppBorder;
-      text = t.textLight;
-    } else if (kind === "h") {
-      bg = highlighted ? t.hBgHover : t.hBg;
-      border = t.hBorder;
-      text = t.textLight;
-    } else if (kind === "rc") {
-      bg = highlighted ? t.rcBgHover : t.rcBg;
-      border = t.rcBorder;
-      text = t.textLight;
-    } else if (kind === "std") {
-      bg = t.stdBg;
-      border = t.stdBorder;
-      text = t.textLight;
-    } else if (kind === "ext") {
-      bg = t.extBg;
-      border = t.extBorder;
-      text = t.textLight;
-    }
-
-    this.roundRectPath(ctx, x, y, w, h, 8);
-    ctx.fillStyle = bg;
-    ctx.fill();
-
-    if (kind === "ext" || kind === "std") {
-      ctx.setLineDash([5, 4]);
-    }
-    let lineWidth = highlighted ? 2.4 : 1.5;
-    if (kind === "rc") lineWidth = highlighted ? 2.4 : 2;
-    ctx.lineWidth = lineWidth;
-    ctx.strokeStyle = highlighted ? t.edgeHighlight : border;
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    ctx.beginPath();
-    ctx.moveTo(x + 1, y + headerH);
-    ctx.lineTo(x + w - 1, y + headerH);
-    ctx.strokeStyle = "rgba(192, 178, 178, 0.16)";
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    const title = node.name;
-    const maxTitleW = Math.max(40, w - 20);
-    ctx.fillStyle = text;
-    ctx.font = "700 14px system-ui, sans-serif";
-    ctx.textAlign = "left";
-    ctx.textBaseline = "middle";
-    ctx.fillText(this.truncateText(ctx, title, maxTitleW), x + 10, y + headerH / 2 + 0.5);
-
-    const lines =
-      node.displayLines && node.displayLines.length > 0
-        ? node.displayLines
-        : ["(немає #include)"];
-    const visible = lines.slice(0, maxVisibleLines);
-    const remaining = lines.length - visible.length;
-    const bodyStartY = y + headerH + 8;
-
-    ctx.font = "400 12px Consolas, monospace";
-    ctx.textAlign = "left";
-    ctx.textBaseline = "top";
-
+    const visible = lines.slice(0, LAYOUT.maxLines);
+    ctx.fillStyle = color;
     visible.forEach((line, idx) => {
-      ctx.fillStyle = kind === "ext" ? t.textMuted : text;
-      ctx.fillText(this.truncateText(ctx, line, w - 20), x + 10, bodyStartY + idx * lineH);
+      ctx.fillText(this.truncateText(ctx, line, w - 20), x, y + idx * lineH);
     });
 
+    const remaining = lines.length - visible.length;
     if (remaining > 0) {
-      ctx.font = "700 12px system-ui, sans-serif";
-      ctx.fillStyle = t.edgeHighlight;
-      ctx.fillText(`… ще ${remaining}`, x + 10, bodyStartY + visible.length * lineH);
+      ctx.font = FONT_MORE;
+      ctx.fillStyle = this.theme.edgeHighlight;
+      ctx.fillText(`… ще ${remaining}`, x, y + visible.length * lineH);
     }
-
     ctx.restore();
   }
 
-  drawTooltip(ctx, node, lines) {
+  drawText(ctx, text, opts) {
+    ctx.save();
+    ctx.font = opts.font;
+    ctx.fillStyle = opts.color;
+    ctx.textAlign = opts.align;
+    ctx.textBaseline = opts.baseline;
+    ctx.fillText(this.truncateText(ctx, text, opts.maxW), opts.x, opts.y);
+    ctx.restore();
+  }
+
+  drawHoverTooltip(ctx) {
+    if (this.hoveredNodeId === null) return;
+    const pos = this.nodePositions.get(this.hoveredNodeId);
+    if (!pos) return;
+    const hidden = this.hiddenLines(pos.node);
+    if (hidden.length > 0) this.drawTooltip(ctx, pos.node.name, hidden);
+  }
+
+  hiddenLines(node) {
+    if (node.kind === "library") return node.headers.slice(LAYOUT.maxLines);
+    if (node.kind === "external") return [];
+    return node.parts.flatMap((part) => part.lines.slice(LAYOUT.maxLines));
+  }
+
+  drawTooltip(ctx, title, lines) {
     const t = this.theme;
-    const font = "400 12px Consolas, monospace";
     const lineH = 18;
     const padX = 10;
     const padY = 8;
     const titleH = 22;
 
     ctx.save();
-    ctx.font = font;
-    let textW = ctx.measureText(node.name).width;
+    ctx.font = FONT_TOOLTIP;
+    let textW = ctx.measureText(title).width;
     for (const line of lines) {
       textW = Math.max(textW, ctx.measureText(line).width);
     }
@@ -694,8 +1040,8 @@ export class Viewer {
 
     let x = this.pointerPos.x + 16;
     let y = this.pointerPos.y + 16;
-    if (x + boxW > this.canvas.width - 10) x = this.pointerPos.x - boxW - 16;
-    if (y + boxH > this.canvas.height - 10) y = this.canvas.height - boxH - 10;
+    if (x + boxW > this.logicalW - 10) x = this.pointerPos.x - boxW - 16;
+    if (y + boxH > this.logicalH - 10) y = this.logicalH - boxH - 10;
     if (x < 0) x = 10;
     if (y < 0) y = 10;
 
@@ -709,10 +1055,10 @@ export class Viewer {
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
     ctx.fillStyle = t.textHighlight;
-    ctx.font = "700 13px system-ui, sans-serif";
-    ctx.fillText(node.name, x + padX, y + padY);
+    ctx.font = FONT_TOOLTIP_TITLE;
+    ctx.fillText(title, x + padX, y + padY);
 
-    ctx.font = font;
+    ctx.font = FONT_TOOLTIP;
     lines.forEach((line, idx) => {
       ctx.fillStyle = t.textLight;
       ctx.fillText(line, x + padX, y + padY + titleH + idx * lineH);
@@ -735,12 +1081,9 @@ export class Viewer {
   truncateText(ctx, text, maxWidth) {
     if (ctx.measureText(text).width <= maxWidth) return text;
     let truncated = text;
-    while (
-      ctx.measureText(truncated + "...").width > maxWidth &&
-      truncated.length > 0
-    ) {
+    while (ctx.measureText(`${truncated}...`).width > maxWidth && truncated.length > 0) {
       truncated = truncated.slice(0, -1);
     }
-    return truncated + "...";
+    return `${truncated}...`;
   }
 }

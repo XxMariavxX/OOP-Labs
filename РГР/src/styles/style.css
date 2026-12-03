@@ -19,56 +19,32 @@ body {
   position: relative;
 }
 .main__container {
-  min-height: 80px;
-  height: auto;
   background-color: #271637;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-start;
   gap: 12px;
-  padding: 6px 40px;
-}
-@media (max-width: 480px) {
-  .main__container {
-    justify-content: center;
-  }
-}
-.main__container {
+  padding: 8px 16px;
   border-bottom: 1px solid #6E4468;
 }
 .main__folder-input {
   display: none !important;
 }
-.main__select {
-  font-family: inherit;
-  font-size: 14px;
-  padding: 6px 10px;
-  border-radius: 6px;
-  border: 1px solid #6E4468;
-  background-color: #0C081C;
-  color: #C0B2B2;
-  max-width: 260px;
-}
 .main__btn {
   border: none;
   font-family: inherit;
+  font-size: 17px;
+  font-weight: 600;
   background-color: #82527D;
   color: #1F1225;
-  padding: 16px 34px;
+  padding: 10px 22px;
   border-radius: 8px;
   cursor: pointer;
-  font-size: 22px;
-  font-weight: 600;
   transition: background-color 0.2s ease;
 }
 .main__btn:hover {
   background-color: #E8A0C4;
-}
-.main__or {
-  color: #A5878F;
-  font-size: 18px;
-  font-weight: 600;
 }
 .main__status-bar {
   padding: 6px 20px;
@@ -85,8 +61,7 @@ body {
 .main__canvas-wrapper {
   flex: 1;
   position: relative;
-  overflow-x: scroll;
-  overflow-y: auto;
+  overflow: auto;
   background-color: #0C081C;
   scrollbar-color: #E8A0C4 #271637;
   scrollbar-width: thin;

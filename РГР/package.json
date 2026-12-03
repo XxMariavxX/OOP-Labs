@@ -7,7 +7,7 @@
     "dev": "node scripts/dev.cjs",
     "build": "vite build",
     "preview": "vite preview",
-    "watch:css": "sass --watch src/styles/style.scss src/styles/style.css"
+    "watch:css": "sass --no-source-map --watch src/styles/style.scss src/styles/style.css"
   },
   "devDependencies": {
     "sass": "^1.106.1",

@@ -21,19 +21,13 @@ body {
   position: relative;
 
   &__container {
-    min-height: $panel-height;
-    height: auto;
     background-color: $bg-panel;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: flex-start;
     gap: 12px;
-    padding: 6px 40px;
-
-    @media (max-width: 480px) {
-      justify-content: center;
-    }
+    padding: 8px 16px;
     border-bottom: 1px solid $border-color;
   }
 
@@ -41,38 +35,21 @@ body {
     display: none !important;
   }
 
-  &__select {
-    font-family: inherit;
-    font-size: 14px;
-    padding: 6px 10px;
-    border-radius: 6px;
-    border: 1px solid $border-color;
-    background-color: $bg-page;
-    color: $text-light;
-    max-width: 260px;
-  }
-
   &__btn {
     border: none;
     font-family: inherit;
+    font-size: 17px;
+    font-weight: 600;
     background-color: $btn-bg;
     color: $btn-text;
-    padding: 16px 34px;
+    padding: 10px 22px;
     border-radius: 8px;
     cursor: pointer;
-    font-size: 22px;
-    font-weight: 600;
     transition: background-color 0.2s ease;
 
     &:hover {
       background-color: $btn-hover;
     }
-  }
-
-  &__or {
-    color: $text-muted;
-    font-size: 18px;
-    font-weight: 600;
   }
 
   &__status-bar {
@@ -92,8 +69,7 @@ body {
   &__canvas-wrapper {
     flex: 1;
     position: relative;
-    overflow-x: scroll;
-    overflow-y: auto;
+    overflow: auto;
     background-color: $bg-canvas;
     scrollbar-color: $accent-pink $bg-panel;
     scrollbar-width: thin;

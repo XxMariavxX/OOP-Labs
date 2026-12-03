@@ -12,7 +12,9 @@ export class Manager {
     this.pickFileBtn = document.getElementById("pickFileBtn");
 
     this.projectFiles = [];
-    this.projectLabel = "";
+    this.folderName = "";
+    this.pendingMain = null;
+    this.requestId = 0;
 
     this.initEv();
   }
@@ -24,148 +26,134 @@ export class Manager {
   }
 
   initEv() {
-    if (this.pickBtn && this.folderInput) {
+    if (this.pickBtn) {
       this.pickBtn.addEventListener("click", () => this.folderInput.click());
+    }
+    if (this.pickFileBtn) {
+      this.pickFileBtn.addEventListener("click", () => this.fileInput.click());
     }
 
     if (this.folderInput) {
-      this.folderInput.addEventListener("change", async (e) => {
-        const files = Array.from(e.target.files || []).filter((f) => CPP_NAME.test(f.name));
-        const root = files.length > 0 && files[0].webkitRelativePath
-          ? files[0].webkitRelativePath.split("/")[0]
-          : "";
-        await this.loadProject(files, root ? `Папка "${root}"` : "Файли");
-        e.target.value = "";
-      });
+      this.folderInput.addEventListener("change", (e) => this.onFolderChange(e));
     }
-
-    if (this.pickFileBtn) {
-      this.pickFileBtn.addEventListener("click", () => {
-        if (this.fileInput) this.fileInput.click();
-      });
-    }
-
     if (this.fileInput) {
-      this.fileInput.addEventListener("change", async (e) => {
-        const files = Array.from(e.target.files || []).filter((f) => CPP_NAME.test(f.name));
-        await this.openFiles(files);
-        e.target.value = "";
-      });
+      this.fileInput.addEventListener("change", (e) => this.onFileChange(e));
     }
   }
 
-  async loadProject(files, label, mainFileId = null) {
-    if (this.status) this.status.textContent = "Читання файлів...";
-    if (this.viewer) this.viewer.reset();
+  async onFolderChange(e) {
+    const files = Array.from(e.target.files || []).filter((f) => CPP_NAME.test(f.name));
+    e.target.value = "";
+    const root = this.rootName(files);
+    await this.openProject(files, root || "Файли");
+  }
+
+  async onFileChange(e) {
+    const file = (e.target.files || [])[0];
+    e.target.value = "";
+    if (!file) return;
+    if (!CPP_NAME.test(file.name)) {
+      this.setStatus("Оберіть файл з розширенням .cpp, .h або .rc.");
+      return;
+    }
+    await this.openMainFile(file);
+  }
+
+  rootName(files) {
+    const withPath = files.find((f) => f.webkitRelativePath);
+    return withPath ? withPath.webkitRelativePath.split("/")[0] : "";
+  }
+
+  async openProject(files, folderName) {
+    this.projectFiles = files;
+    this.folderName = folderName;
+
+    const pending = this.pendingMain;
+    this.pendingMain = null;
+    let mainPath = null;
+    let note = "";
+    if (pending) {
+      const match = this.findInProject(pending);
+      if (match) mainPath = this.getFileId(match);
+      else note = ` Файл "${pending.name}" не знайдено у цій папці.`;
+    }
+
+    await this.processFiles(files, mainPath, note);
+  }
+
+  async openMainFile(file) {
+    const descriptor = {
+      name: file.name,
+      size: file.size,
+      lastModified: file.lastModified,
+    };
+    const match = this.findInProject(descriptor);
+
+    if (match) {
+      this.pendingMain = null;
+      await this.processFiles(this.projectFiles, this.getFileId(match));
+      return;
+    }
+
+    this.pendingMain = descriptor;
+    this.setStatus(
+      `Щоб побудувати схему для "${file.name}", відкрийте кнопкою "Проєкт" папку, в якій лежить цей файл.`
+    );
+  }
+
+  findInProject(descriptor) {
+    const list = this.projectFiles;
+    const exact = list.find(
+      (f) =>
+        f.name === descriptor.name &&
+        f.size === descriptor.size &&
+        f.lastModified === descriptor.lastModified
+    );
+    if (exact) return exact;
+
+    const lower = descriptor.name.toLowerCase();
+    const sameName = list.filter((f) => f.name.toLowerCase() === lower);
+    return sameName.length === 1 ? sameName[0] : null;
+  }
+
+  setStatus(text) {
+    if (this.status) this.status.textContent = text;
+  }
+
+  formatStatus(result) {
+    const main = result.fileNodes.find((n) => n.isMain);
+    let text = `Папка "${this.folderName}": C++ файлів ${result.cppFilesCount}, модулів ${result.modulesCount}`;
+    if (main) text += `, головний модуль: "${main.name}"`;
+    if (result.skipped.length > 0) text += `, не вдалося прочитати: ${result.skipped.length}`;
+    return text;
+  }
+
+  async processFiles(files, mainPath = null, note = "") {
+    const requestId = ++this.requestId;
+    this.viewer.reset();
 
     if (files.length === 0) {
-      this.projectFiles = [];
-      if (this.status) this.status.textContent = "Не обрано жодного C++ файлу";
+      this.setStatus("Папка порожня або не містить C++ файлів (.cpp, .h, .rc).");
       return;
     }
 
-    this.projectFiles = files;
-    this.projectLabel = label;
-
-    const folderMatch = label.match(/^Папка "([^"]+)"/);
-    this.folderName = folderMatch ? folderMatch[1] : null;
-    this.mainFileName = mainFileId;
-
-    await this.processFiles(files, label, mainFileId);
-  }
-
-  formatStatusLabel({ folderName, mainFileName, count, skippedCount }) {
-    let prefix = "Проєкт";
-    if (mainFileName) {
-      const name = String(mainFileName).split("/").pop();
-      prefix = `Вибраний файл: "${name}"`;
-    } else if (folderName) {
-      prefix = `Папка "${folderName}"`;
-    }
-
-    const skipped = skippedCount > 0 ? `   не вдалося прочитати: ${skippedCount}` : "";
-    return `${prefix}:   C++ файлів ${count}${skipped}`;
-  }
-
-  async openFiles(files) {
-    const filtered = (files || []).filter((f) => CPP_NAME.test(f.name));
-
-    if (filtered.length === 0) {
-      await this.loadProject([], "Файли");
-      return;
-    }
-
-    let projectFiles = this.projectFiles;
-    if (projectFiles.length > 0) {
-      const seen = new Set(projectFiles.map((f) => this.getFileId(f)));
-      const merged = [...projectFiles];
-      for (const f of filtered) {
-        const id = this.getFileId(f);
-        if (!seen.has(id)) {
-          seen.add(id);
-          merged.push(f);
-        }
-      }
-      projectFiles = merged;
-    } else {
-      projectFiles = filtered;
-    }
-
-    const mainId = filtered.length === 1 ? this.getFileId(filtered[0]) : null;
-    const label =
-      filtered.length === 1
-        ? `Файл "${filtered[0].name}"`
-        : `Файли (${filtered.length})`;
-    const baseLabel = this.projectFiles.length > 0 && this.projectLabel
-      ? this.projectLabel
-      : label;
-
-    await this.loadProject(projectFiles, baseLabel, mainId);
-  }
-
-  async processFiles(files, statusLabel = "", mainFileId = null) {
-    if (this.viewer) this.viewer.reset();
+    this.setStatus("Обробка...");
     try {
-      const cppFiles = (files || []).filter((f) => CPP_NAME.test(f.name));
-
-      if (cppFiles.length === 0) {
-        throw new Error("Папка порожня або не містить C++ файлів (.cpp, .h, .rc).");
-      }
-
-      if (this.status) this.status.textContent = `Обробка... (знайдено файлів: ${files.length})`;
-
-      await this.analysis.finder(
+      const result = await this.analysis.finder(
         files,
         (msg) => {
-          if (this.status) this.status.textContent = msg;
+          if (requestId === this.requestId) this.setStatus(msg);
         },
-        mainFileId
+        mainPath
       );
-
-      const resolvedMain =
-        mainFileId && this.analysis.fileNodes.some((n) => n.id === mainFileId)
-          ? mainFileId
-          : null;
-
-      if (this.status) {
-        this.status.textContent = this.formatStatusLabel({
-          folderName: this.folderName,
-          mainFileName: this.mainFileName,
-          count: this.analysis.cppFilesCount,
-          skippedCount: this.analysis.skipped.length,
-        });
-      }
-
-      if (this.viewer) {
-        this.viewer.setMainFile(resolvedMain);
-        this.viewer.render(this.analysis.fileNodes);
-      }
+      if (requestId !== this.requestId) return;
+      this.setStatus(this.formatStatus(result) + note);
+      this.viewer.render(result.fileNodes);
     } catch (err) {
+      if (requestId !== this.requestId) return;
       const message = err && err.message ? err.message : String(err);
-      if (this.status) {
-        this.status.textContent = `Помилка: ${message}`;
-      }
-      if (this.viewer) this.viewer.reset();
+      this.setStatus(`Помилка: ${message}`);
+      this.viewer.reset();
       console.error("processFiles error:", err);
     }
   }

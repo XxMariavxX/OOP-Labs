@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="uk">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -11,9 +11,12 @@
   <body>
     <main class="main">
       <div class="main__container">
-        <button type="button" class="main__btn" id="pickBtn">Виберіть папку</button>
-        <span class="main__or">або</span>
-        <button type="button" class="main__btn" id="pickFileBtn">Виберіть файл</button>
+        <button type="button" class="main__btn" id="pickBtn" title="Відкрити папку проєкту">
+          Проєкт
+        </button>
+        <button type="button" class="main__btn" id="pickFileBtn" title="Відкрити головний файл">
+          Файл
+        </button>
         <input
           type="file"
           class="main__folder-input"
@@ -25,13 +28,12 @@
           type="file"
           class="main__folder-input"
           id="fileInput"
-          multiple
           accept=".cpp,.h,.rc"
         />
       </div>
 
       <div class="main__status-bar">
-        <span class="main__status" id="status">Папку або файл не обрано</span>
+        <span class="main__status" id="status">Папку проєкту не обрано</span>
       </div>
 
       <div class="main__canvas-wrapper" id="canvasWrapper">
